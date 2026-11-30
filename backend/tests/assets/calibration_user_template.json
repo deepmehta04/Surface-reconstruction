@@ -1,0 +1,55 @@
+{
+  "_instructions": [
+    "Replace every REPLACE_* string with numeric calibration values before running.",
+    "Camera 0 is assumed to be the left camera; Camera 1 is assumed to be the right camera.",
+    "This file assumes RX, RY, RZ are the extrinsic XYZ Euler angles for the left-to-right rotation.",
+    "That assumption means R = Rz @ Ry @ Rx. Confirm this matches the calibration software convention.",
+    "TX, TY, TZ are assumed to be the left-to-right translation in millimeters.",
+    "Kappa distortion is ignored here; use this only if that approximation is acceptable."
+  ],
+  "mode": "stereo",
+  "image_size": [
+    1920,
+    1080
+  ],
+  "K_left": [
+    [
+      1396.43,
+      -3.27753,
+      894.346
+    ],
+    [
+      0,
+      1398.01,
+      644.398
+    ],
+    [0, 0, 1]
+  ],
+  "D_left": [],
+  "K_right": [
+    [
+      1456.23,
+      2.28147,
+      1261.01
+    ],
+    [
+      0,
+      1435.38,
+      550.129
+    ],
+    [0, 0, 1]
+  ],
+  "D_right": [],
+  "rotation_euler_degrees_xyz": [
+    -5.72419,
+    -55.3791,
+    2.82084
+  ],
+  "rotation_convention": "extrinsic_xyz",
+  "T_left_to_right": [
+    98.0127,
+    1.05082,
+    66.8905
+  ],
+  "units": "millimeters"
+}

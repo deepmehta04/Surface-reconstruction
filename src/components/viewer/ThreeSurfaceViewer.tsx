@@ -170,8 +170,12 @@ export const ThreeSurfaceViewer: React.FC<ThreeSurfaceViewerProps> = ({
         const hasColors = Boolean(geometry.attributes.color);
 
         // A. Points representation
+        // Scale the point size with the model: a fixed 3.5 units suits a ~1 m scene but turns a
+        // ~100 mm close-up (e.g. the VIC-3D crack pairs) into a blurry smear.
+        const modelExtent = Math.max(size.x, size.y, size.z, 1e-6);
+        const effectivePointSize = Math.min(pointSize, Math.max(0.02, modelExtent / 450));
         const pointsMaterial = new THREE.PointsMaterial({
-          size: pointSize,
+          size: effectivePointSize,
           sizeAttenuation: true,
           vertexColors: hasColors,
           color: hasColors ? 0xffffff : 0x777d73,
@@ -226,6 +230,9 @@ export const ThreeSurfaceViewer: React.FC<ThreeSurfaceViewerProps> = ({
         initialCameraPosRef.current.copy(camera.position);
 
         controls.target.set(0, 0, 0);
+        // Zoom limits that match the model size (the old fixed 50..3000 only suits metre-scale scenes).
+        controls.minDistance = Math.max(1, Math.min(50, maxDim / 10));
+        controls.maxDistance = Math.max(3000, cameraZ * 6);
         controls.update();
 
         setLoading(false);

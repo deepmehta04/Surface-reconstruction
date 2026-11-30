@@ -24,6 +24,8 @@ import type {
   DeviationSummary,
   ClusterWorkersResponse,
   ClusterSummaryResponse,
+  StereoQuality,
+  CalibrationCheck,
 } from '../types/inspection';
 import { MOCK_INSPECTIONS, DEFAULT_PIPELINE_STEPS } from './mockData';
 
@@ -125,6 +127,25 @@ function normalizeFinding(f: any): Finding {
     imageCropUrl: resolveArtifactUrl(f.imageCropUrl || f.image_crop_url),
     boundingBox2D: f.boundingBox2D || f.bounding_box_2d,
     regionCenter3D: f.regionCenter3D || f.region_center_3d,
+  };
+}
+
+function normalizeStereoQuality(raw: any): StereoQuality | null {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    mode: raw.mode,
+    verdict: raw.verdict,
+    messages: Array.isArray(raw.messages) ? raw.messages.map(String) : [],
+    validFraction: raw.validFraction ?? raw.valid_fraction,
+  };
+}
+
+function normalizeCalibrationCheck(raw: any): CalibrationCheck | null {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    verdict: raw.verdict,
+    message: raw.message,
+    medianErrorPx: raw.medianErrorPx ?? raw.median_error_px ?? null,
   };
 }
 
@@ -242,6 +263,9 @@ export function normalizeInspection(data: any, forceDemoFlag?: boolean): Inspect
     deviationHeatmapUrl: resolveArtifactUrl(data.deviationHeatmapUrl || data.deviation_heatmap_url),
     classifierStatus: data.classifierStatus || data.classifier_status || null,
     classifierError: data.classifierError || data.classifier_error || null,
+    rigMode: data.rigMode || data.rig_mode || null,
+    stereoQuality: normalizeStereoQuality(data.stereoQuality || data.stereo_quality),
+    calibrationCheck: normalizeCalibrationCheck(data.calibrationCheck || data.calibration_check),
     findings,
     isDemoMode: isDemo,
     failureMessage: data.failureMessage || data.failure_message,

@@ -24,6 +24,91 @@ class CalibrationValidationError(ValueError):
     pass
 
 
+
+def _rotation_from_euler(angles_deg, convention: str):
+    """Rotation matrix from three Euler angles (degrees) about X, Y, Z."""
+    import numpy as np
+
+    rx, ry, rz = (np.radians(float(a)) for a in angles_deg)
+    cx, sx, cy, sy, cz, sz = np.cos(rx), np.sin(rx), np.cos(ry), np.sin(ry), np.cos(rz), np.sin(rz)
+    Rx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
+    Ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
+    Rz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
+    conv = (convention or "extrinsic_xyz").lower()
+    if conv in ("extrinsic_xyz", "rz_ry_rx", "vic3d"):
+        return Rz @ Ry @ Rx          # rotate about fixed X, then Y, then Z (verified on the VIC-3D data)
+    if conv in ("intrinsic_xyz", "rx_ry_rz"):
+        return Rx @ Ry @ Rz
+    raise CalibrationValidationError(
+        f"Unsupported rotation_convention '{convention}'. Use 'extrinsic_xyz' (R = Rz*Ry*Rx) or 'intrinsic_xyz' (R = Rx*Ry*Rz)."
+    )
+
+
+def _normalize_alternate_formats(data: dict, image_width=None, image_height=None) -> dict:
+    """
+    Accepts the 'stereo' template format used by this project's calibration template and by
+    StereoImage_to_pointCloud/reconstruct.py:
+        K_left, K_right, D_left, D_right, T_left_to_right (+ R_left_to_right OR rotation_euler_degrees_xyz),
+        image_size, units
+    and converts it to the full stereo rig keys the rest of the backend uses. Returns the input unchanged when it
+    is not in that format.
+    """
+    if "K_left" not in data or "K_right" not in data:
+        return data
+    if any(k in data for k in ("left_camera_matrix", "K1", "rotation_matrix", "R")):
+        return data                                         # already in a supported format
+
+    import numpy as np
+
+    def need(key):
+        if key not in data:
+            raise CalibrationValidationError(f"Calibration is missing '{key}'.")
+        return data[key]
+
+    if "T_left_to_right" not in data:
+        raise CalibrationValidationError("Calibration is missing 'T_left_to_right' (translation from the left to the right camera).")
+    if "R_left_to_right" in data:
+        R = np.array(data["R_left_to_right"], float)
+    elif "rotation_euler_degrees_xyz" in data:
+        angles = data["rotation_euler_degrees_xyz"]
+        if not isinstance(angles, (list, tuple)) or len(angles) != 3:
+            raise CalibrationValidationError("'rotation_euler_degrees_xyz' must contain exactly three angles (RX, RY, RZ in degrees).")
+        R = _rotation_from_euler(angles, data.get("rotation_convention", "extrinsic_xyz"))
+    else:
+        raise CalibrationValidationError("Calibration needs 'R_left_to_right' (3x3) or 'rotation_euler_degrees_xyz' (RX, RY, RZ).")
+    if R.shape != (3, 3):
+        raise CalibrationValidationError("'R_left_to_right' must be a 3x3 matrix.")
+
+    T = np.array(data["T_left_to_right"], float).reshape(-1)
+    if T.shape != (3,):
+        raise CalibrationValidationError("'T_left_to_right' must contain exactly three numbers (TX, TY, TZ).")
+    units = str(data.get("units", "millimeters")).lower()
+    scale = {"millimeters": 1.0, "millimetres": 1.0, "mm": 1.0, "centimeters": 10.0, "centimetres": 10.0, "cm": 10.0,
+             "meters": 1000.0, "metres": 1000.0, "m": 1000.0}.get(units)
+    if scale is None:
+        raise CalibrationValidationError(f"Unsupported units '{data.get('units')}'. Use millimeters, centimeters or meters.")
+    T = T * scale
+
+    def dist(key):
+        d = data.get(key)
+        return [0.0, 0.0, 0.0, 0.0, 0.0] if not d else [float(x) for x in d]
+
+    size = data.get("image_size") or [image_width, image_height]
+    if not size or size[0] is None or size[1] is None:
+        raise CalibrationValidationError("Calibration is missing 'image_size' ([width, height]).")
+    return {
+        "mode": "full_stereo_rig",
+        "image_width": int(size[0]),
+        "image_height": int(size[1]),
+        "K1": need("K_left"),
+        "K2": need("K_right"),
+        "D1": dist("D_left"),
+        "D2": dist("D_right"),
+        "R": R.tolist(),
+        "T": T.tolist(),
+    }
+
+
 def parse_calibration(
     raw_content: Union[str, bytes, dict],
     file_name: str = "camera_calibration.json",
@@ -57,6 +142,8 @@ def parse_calibration(
         raise CalibrationValidationError(
             f"Calibration JSON root must be an object/dictionary, got {type(data).__name__}."
         )
+
+    data = _normalize_alternate_formats(data, image_width, image_height)
 
     # Detect whether input matches Case B (Raw Stereo Rig) or Case A (Rectified Stereo)
     has_rig_keys = any(

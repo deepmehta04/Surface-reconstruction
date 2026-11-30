@@ -35,6 +35,7 @@ from .pipeline.damage import (
     classify_tile_batch,
     aggregate_damage_findings,
     CrackClassifier,
+    classifier_plausibility_error,
 )
 from .pipeline.runner import (
     run_pipeline,
@@ -693,6 +694,17 @@ def run_inspection_task(self, inspection_id: str, lease_token: int = 1):
                     client.post(f"/api/internal/jobs/{inspection_id}/fail", headers=headers, json=fail_payload)
                     return False
 
+                # Real pipeline numbers for the finalizer (the manifest only lists input file names)
+                (temp_dir / "pipeline_summary.json").write_text(
+                    json.dumps({
+                        "point_count": stage_res.point_count,
+                        "triangle_count": stage_res.triangle_count,
+                        "mesh_status": stage_res.mesh_status,
+                        "mesh_error": stage_res.mesh_error,
+                    }),
+                    encoding="utf-8",
+                )
+
                 if abort_event.is_set():
                     raise LeaseRevokedException(f"Lease {lease_token} was revoked after stage 3 completion.")
 
@@ -707,6 +719,12 @@ def run_inspection_task(self, inspection_id: str, lease_token: int = 1):
                     "deviation_map.npy",
                     "deviation_heatmap.png",
                     "deviations.json",
+                    # Diagnostics and metric depth (present for toed-in rigs / when checks ran)
+                    "pipeline_summary.json",
+                    "stereo_quality.json",
+                    "calibration_check.json",
+                    "depth_mm.npy",
+                    "xyz_cam0_mm.npy",
                 ]
                 for art_name in artifacts_to_upload:
                     art_file = temp_dir / art_name
@@ -1053,6 +1071,15 @@ def finalize_inspection_task(
             m_resp = client.get(f"{master_url}/api/inspections/{inspection_id}")
             m_resp.raise_for_status()
             manifest = m_resp.json()
+            # The manifest only lists input file names; the coordinator saved the real pipeline numbers
+            # (point count, mesh status) in pipeline_summary.json. Without it every distributed job completed
+            # with 0 points.
+            try:
+                s_resp = client.get(f"{master_url}/api/inspections/{inspection_id}/artifacts/pipeline_summary.json")
+                if s_resp.status_code == 200:
+                    manifest.update({k: v for k, v in s_resp.json().items() if v is not None})
+            except Exception:
+                pass
 
         if abort_event.is_set():
             return False
@@ -1074,10 +1101,14 @@ def finalize_inspection_task(
         assert all(p is not None for p in reconstructed_probs), "Missing tile probabilities in committed batches"
         probabilities: List[float] = [float(p) for p in reconstructed_probs]
 
-        # 5. Aggregate findings
+        # 5. Aggregate findings (same plausibility guard as the local path)
+        guard_error = classifier_plausibility_error(probabilities, settings.get_crack_threshold())
         damage_result = aggregate_damage_findings(
             tile_defs=all_tile_defs,
-            probabilities=probabilities,
+            probabilities=None if guard_error else probabilities,
+            classifier_status="failed" if guard_error else "completed",
+            classifier_error=guard_error,
+            tiles_evaluated_count=total_tiles if guard_error else None,
             deviation_regions=deviation_regions,
             disparity=disparity,
             intrinsics=None,

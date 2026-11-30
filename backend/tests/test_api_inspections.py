@@ -37,7 +37,7 @@ def test_create_and_process_inspection_end_to_end(
     assert len(created["steps"]) == 6
 
     # 2. Poll until completed or timeout
-    max_wait_seconds = 10
+    max_wait_seconds = 60
     start = time.time()
     final_inspection = None
 

@@ -66,6 +66,19 @@ export interface ImageFileMeta {
   dimensions?: string; // e.g. "3840 × 2160 px"
 }
 
+export interface StereoQuality {
+  mode?: string;
+  verdict?: 'pass' | 'warn' | 'fail' | string;
+  messages?: string[];
+  validFraction?: number;
+}
+
+export interface CalibrationCheck {
+  verdict?: 'pass' | 'warn' | 'fail' | 'unknown' | string;
+  message?: string;
+  medianErrorPx?: number | null;
+}
+
 export interface Inspection {
   id: string; // e.g. "INSP-2026-0042"
   name: string;
@@ -89,6 +102,10 @@ export interface Inspection {
   deviationSummary?: DeviationSummary | null;
   deviationHeatmapUrl?: string | null;
   classifierStatus?: 'completed' | 'unavailable' | 'failed' | null;
+  // Diagnostics from the stereo pipeline (optional; absent for older inspections)
+  rigMode?: 'rectified' | 'converging' | string | null;
+  stereoQuality?: StereoQuality | null;
+  calibrationCheck?: CalibrationCheck | null;
   classifierError?: string | null;
   findings: Finding[];
   isDemoMode: boolean; // Transparent disclosure when offline or displaying sample inspections

@@ -438,6 +438,16 @@ class JobManager:
             self._save_job_state(job)
             return True
 
+    @staticmethod
+    def _read_json_file(path: Path) -> Optional[Dict[str, Any]]:
+        """Reads a small JSON artifact; returns None if it is missing or unreadable."""
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return None
+
     def apply_result(
         self,
         inspection_id: str,
@@ -501,6 +511,11 @@ class JobManager:
                 job.deviation_heatmap_url = None
 
             job.deviation_summary = deviation_summary
+            # Diagnostics written by the pipeline (also uploaded by distributed workers)
+            sq = self._read_json_file(job_dir / "stereo_quality.json")
+            job.stereo_quality = sq
+            job.calibration_check = self._read_json_file(job_dir / "calibration_check.json")
+            job.rig_mode = (sq or {}).get("rig_mode")
             job.failure_message = None
 
             # Process findings, converting any dict inputs to Finding models

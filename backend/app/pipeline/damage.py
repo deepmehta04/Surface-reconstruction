@@ -628,6 +628,31 @@ def classify_tile_batch(
     return [float(p) for p in probs]
 
 
+def classifier_plausibility_error(probabilities: Optional[List[float]], threshold: float) -> Optional[str]:
+    """
+    Opt-in plausibility guard for the crack classifier.
+
+    The classifier was trained on SDNET2018 concrete photos. On images from a different domain (for example a
+    rough stucco wall photographed at high magnification) it can call most tiles "cracked", which is implausible
+    for a real structure. Set SURFACE_MAX_POSITIVE_TILE_FRACTION (for example 0.5) to reject the classifier's
+    output when more than that share of tiles is positive; 0 or unset disables the guard (default).
+    Returns an explanation when the output should not be used, otherwise None.
+    """
+    try:
+        max_fraction = float(os.environ.get("SURFACE_MAX_POSITIVE_TILE_FRACTION", "0") or 0)
+    except ValueError:
+        return None
+    if max_fraction <= 0 or not probabilities:
+        return None
+    positive_fraction = float(np.mean(np.asarray(probabilities, dtype=float) >= threshold))
+    if positive_fraction > max_fraction:
+        return (
+            f"Classifier flagged {positive_fraction:.0%} of the image tiles as cracked, which is implausible for "
+            "this image and suggests it is outside the classifier's training domain; its results were not used."
+        )
+    return None
+
+
 def aggregate_damage_findings(
     deviation_regions: List[Any],
     tile_defs: Optional[List[Dict[str, Any]]] = None,
@@ -882,6 +907,20 @@ def detect_damage(
             tile_defs=tile_defs,
             classifier_status="failed",
             classifier_error=f"Inference error: {exc}",
+            tiles_evaluated_count=len(tile_defs),
+            job_dir=job_dir,
+            image_bgr=rectified_left_bgr,
+            inspection_id=inspection_id,
+        )
+
+    # 3b. Plausibility guard (opt-in, see classifier_plausibility_error)
+    guard_error = classifier_plausibility_error(probabilities, threshold)
+    if guard_error:
+        return aggregate_damage_findings(
+            deviation_regions=deviation_regions,
+            tile_defs=tile_defs,
+            classifier_status="failed",
+            classifier_error=guard_error,
             tiles_evaluated_count=len(tile_defs),
             job_dir=job_dir,
             image_bgr=rectified_left_bgr,

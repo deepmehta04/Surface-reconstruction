@@ -152,6 +152,9 @@ class InspectionResponse(BaseModel):
     mesh_status: Optional[str] = None
     mesh_error: Optional[str] = None
     deviation_summary: Optional[Dict[str, Any]] = None
+    stereo_quality: Optional[Dict[str, Any]] = None
+    calibration_check: Optional[Dict[str, Any]] = None
+    rig_mode: Optional[str] = None
     deviation_heatmap_url: Optional[str] = None
     classifier_status: Optional[str] = None
     classifier_error: Optional[str] = None

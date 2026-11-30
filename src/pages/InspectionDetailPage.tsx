@@ -92,6 +92,14 @@ export const InspectionDetailPage: React.FC = () => {
     }
   };
 
+  const stereoNotices: string[] = [
+    ...(inspection.calibrationCheck && inspection.calibrationCheck.verdict &&
+    inspection.calibrationCheck.verdict !== 'pass' && inspection.calibrationCheck.message
+      ? [inspection.calibrationCheck.message]
+      : []),
+    ...(inspection.stereoQuality?.messages ?? []),
+  ];
+
   const hasClassifierIssue =
     inspection.classifierStatus === 'unavailable' || inspection.classifierStatus === 'failed';
 
@@ -150,6 +158,21 @@ export const InspectionDetailPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Stereo / calibration notices (warnings produced by the pipeline's own checks) */}
+      {stereoNotices.length > 0 && (
+        <div className="p-4 rounded-xl bg-[#FBF0EC] border border-[#EACEC5] text-xs space-y-1">
+          <div className="flex items-center gap-2 text-[#8F543E] font-medium">
+            <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+            <span>Reconstruction notes{inspection.rigMode ? ` (${inspection.rigMode} rig)` : ''}</span>
+          </div>
+          <ul className="text-[#8F543E]/90 pl-6 text-[11px] leading-relaxed list-disc space-y-0.5">
+            {stereoNotices.map((m, i) => (
+              <li key={i}>{m}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Classifier Status Notice Banner (when unavailable or failed) */}
       {hasClassifierIssue && (

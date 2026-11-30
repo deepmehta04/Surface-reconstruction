@@ -5,6 +5,8 @@ import { Button } from '../components/common/Button';
 import { createInspection, getExecutionMode, getBackendBaseUrl } from '../services/api';
 import type { ExecutionMode } from '../types/inspection';
 
+import { readTiffInfo, decodeTiffPreview } from '../utils/tiff';
+
 interface ImageFileState {
   file: File;
   previewUrl: string;
@@ -13,6 +15,7 @@ interface ImageFileState {
   width: number;
   height: number;
   dimensions?: string;
+  previewUnavailable?: boolean;
 }
 
 interface ParsedCalibrationState {
@@ -63,31 +66,86 @@ export const NewInspectionPage: React.FC = () => {
   const rightInputRef = useRef<HTMLInputElement>(null);
   const calibInputRef = useRef<HTMLInputElement>(null);
 
-  // Helper to read and extract image dimensions
-  const processImageFile = (file: File, side: 'left' | 'right') => {
-    if (!file.type.startsWith('image/')) {
-      setFormError(`The selected file for the ${side} view is not a supported image format.`);
+  // Reads the selected image. Browsers other than Safari cannot decode TIFF in an <img>, so TIFF files are read
+  // directly (size from the header, preview decoded when the layout is simple). Every failure is reported to the
+  // user; before, a file the browser could not decode was ignored without any message.
+  const processImageFile = async (file: File, side: 'left' | 'right') => {
+    const isTiff = /\.tiff?$/i.test(file.name) || file.type === 'image/tiff';
+    if (!isTiff && !file.type.startsWith('image/')) {
+      setFormError(`The selected file for the ${side} view (${file.name}) is not a supported image format.`);
       return;
     }
 
-    const previewUrl = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const state: ImageFileState = {
-        file,
-        previewUrl,
-        name: file.name,
-        sizeBytes: file.size,
-        width: img.naturalWidth,
-        height: img.naturalHeight,
-        dimensions: `${img.naturalWidth} × ${img.naturalHeight} px`,
-      };
+    const commit = (state: ImageFileState) => {
       if (side === 'left') setLeftImage(state);
       else setRightImage(state);
       setFormError(null);
     };
-    img.src = previewUrl;
+
+    try {
+      if (isTiff) {
+        const buffer = await file.arrayBuffer();
+        const info = readTiffInfo(buffer);
+        if (!info) {
+          setFormError(`The ${side} TIFF (${file.name}) could not be read. It may be corrupt or use an unsupported TIFF variant.`);
+          return;
+        }
+        const preview = decodeTiffPreview(buffer);
+        let previewUrl = '';
+        if (preview) {
+          const canvas = document.createElement('canvas');
+          canvas.width = preview.width;
+          canvas.height = preview.height;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            const data = new ImageData(new Uint8ClampedArray(preview.rgba), preview.width, preview.height);
+            ctx.putImageData(data, 0, 0);
+            const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+            if (blob) previewUrl = URL.createObjectURL(blob);
+          }
+        }
+        commit({
+          file,
+          previewUrl,
+          previewUnavailable: !previewUrl,
+          name: file.name,
+          sizeBytes: file.size,
+          width: info.width,
+          height: info.height,
+          dimensions: `${info.width} × ${info.height} px`,
+        });
+        return;
+      }
+
+      const previewUrl = URL.createObjectURL(file);
+      const dims = await new Promise<{ w: number; h: number }>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = () => reject(new Error('decode'));
+        img.src = previewUrl;
+      });
+      commit({
+        file,
+        previewUrl,
+        name: file.name,
+        sizeBytes: file.size,
+        width: dims.w,
+        height: dims.h,
+        dimensions: `${dims.w} × ${dims.h} px`,
+      });
+    } catch {
+      setFormError(`The browser could not read the ${side} image (${file.name}). Try a PNG, JPG or TIFF export of the photograph.`);
+    }
   };
+
+  const dropHandlers = (side: 'left' | 'right') => ({
+    onDragOver: (e: React.DragEvent) => e.preventDefault(),
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      const file = e.dataTransfer.files?.[0];
+      if (file) void processImageFile(file, side);
+    },
+  });
 
   // Helper to parse camera calibration JSON
   const processCalibrationFile = async (file: File) => {
@@ -111,6 +169,21 @@ export const NewInspectionPage: React.FC = () => {
       if (typeof json.image_width === 'number') width = json.image_width;
       if (typeof json.image_height === 'number') height = json.image_height;
 
+      // Full stereo rig formats (K_left/T_left_to_right template, K1/K2/T, left_camera_matrix/translation_vector)
+      const kLeft = json.K_left ?? json.K1 ?? json.left_camera_matrix;
+      if (focal === undefined && Array.isArray(kLeft) && typeof kLeft[0]?.[0] === 'number') focal = kLeft[0][0];
+      const tVec = json.T_left_to_right ?? json.T ?? json.translation_vector;
+      if (baseline === undefined && Array.isArray(tVec) && tVec.length === 3 && tVec.every((v: unknown) => typeof v === 'number')) {
+        const unitScale = ({ meters: 1000, metres: 1000, m: 1000, centimeters: 10, centimetres: 10, cm: 10 } as Record<string, number>)[
+          String(json.units ?? 'millimeters').toLowerCase()
+        ] ?? 1;
+        baseline = Math.hypot(tVec[0], tVec[1], tVec[2]) * unitScale;
+      }
+      if (Array.isArray(json.image_size) && json.image_size.length === 2) {
+        width = width ?? Number(json.image_size[0]);
+        height = height ?? Number(json.image_size[1]);
+      }
+
       let status: 'valid' | 'partial' | 'invalid' = 'valid';
       let notes = 'Calibrated baseline and optical parameters successfully parsed.';
 
@@ -125,7 +198,7 @@ export const NewInspectionPage: React.FC = () => {
       setCalibration({
         file,
         name: file.name,
-        baselineDistanceMm: baseline,
+        baselineDistanceMm: baseline === undefined ? undefined : Math.round(baseline * 100) / 100,
         focalLengthPx: focal,
         imageWidth: width,
         imageHeight: height,
@@ -338,11 +411,19 @@ export const NewInspectionPage: React.FC = () => {
               {leftImage ? (
                 <div className="space-y-3">
                   <div className="aspect-video w-full rounded-lg overflow-hidden bg-[#F0EFE8] border border-[#E8E5DC] relative group">
-                    <img
-                      src={leftImage.previewUrl}
-                      alt="Left view preview"
-                      className="w-full h-full object-cover"
-                    />
+                    {leftImage.previewUrl ? (
+                      <img
+                        src={leftImage.previewUrl}
+                        alt="Left view preview"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center text-center p-4">
+                        <Check className="w-5 h-5 text-[#5B7358] mb-1" />
+                        <p className="text-xs text-[#343832]">File selected</p>
+                        <p className="text-[11px] text-[#777D73]">Preview not available in this browser; the server reads the full file.</p>
+                      </div>
+                    )}
                   </div>
                   <div className="space-y-1 text-xs">
                     <div className="font-mono text-[#343832] truncate">{leftImage.name}</div>
@@ -363,6 +444,7 @@ export const NewInspectionPage: React.FC = () => {
               ) : (
                 <div
                   onClick={() => leftInputRef.current?.click()}
+                  {...dropHandlers('left')}
                   className="aspect-video w-full rounded-lg border border-dashed border-[#D5D1C5] hover:border-[#9BAE98] bg-[#F8F7F2]/60 hover:bg-[#F0EFE8]/60 flex flex-col items-center justify-center p-4 text-center cursor-pointer transition-all"
                 >
                   <div className="w-8 h-8 rounded-full bg-[#E7EDE4] flex items-center justify-center text-[#5B7358] mb-2">
@@ -376,11 +458,11 @@ export const NewInspectionPage: React.FC = () => {
               <input
                 ref={leftInputRef}
                 type="file"
-                accept="image/*"
+                accept="image/*,.tif,.tiff"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file) processImageFile(file, 'left');
+                  if (file) void processImageFile(file, 'left');
                 }}
               />
             </div>
@@ -399,11 +481,19 @@ export const NewInspectionPage: React.FC = () => {
               {rightImage ? (
                 <div className="space-y-3">
                   <div className="aspect-video w-full rounded-lg overflow-hidden bg-[#F0EFE8] border border-[#E8E5DC] relative group">
-                    <img
-                      src={rightImage.previewUrl}
-                      alt="Right view preview"
-                      className="w-full h-full object-cover"
-                    />
+                    {rightImage.previewUrl ? (
+                      <img
+                        src={rightImage.previewUrl}
+                        alt="Right view preview"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center text-center p-4">
+                        <Check className="w-5 h-5 text-[#5B7358] mb-1" />
+                        <p className="text-xs text-[#343832]">File selected</p>
+                        <p className="text-[11px] text-[#777D73]">Preview not available in this browser; the server reads the full file.</p>
+                      </div>
+                    )}
                   </div>
                   <div className="space-y-1 text-xs">
                     <div className="font-mono text-[#343832] truncate">{rightImage.name}</div>
@@ -424,6 +514,7 @@ export const NewInspectionPage: React.FC = () => {
               ) : (
                 <div
                   onClick={() => rightInputRef.current?.click()}
+                  {...dropHandlers('right')}
                   className="aspect-video w-full rounded-lg border border-dashed border-[#D5D1C5] hover:border-[#9BAE98] bg-[#F8F7F2]/60 hover:bg-[#F0EFE8]/60 flex flex-col items-center justify-center p-4 text-center cursor-pointer transition-all"
                 >
                   <div className="w-8 h-8 rounded-full bg-[#E7EDE4] flex items-center justify-center text-[#5B7358] mb-2">
@@ -437,11 +528,11 @@ export const NewInspectionPage: React.FC = () => {
               <input
                 ref={rightInputRef}
                 type="file"
-                accept="image/*"
+                accept="image/*,.tif,.tiff"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file) processImageFile(file, 'right');
+                  if (file) void processImageFile(file, 'right');
                 }}
               />
             </div>

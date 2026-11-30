@@ -424,6 +424,12 @@ def analyze_deviations(
         cy_px = float(centroids[label_id, 1])
 
         comp_mask = labels == label_id
+        # Morphological closing can stretch a region across holes in the depth map (pixels with no
+        # measurement, NaN). Statistics must only use pixels that were actually measured; otherwise
+        # max/mean become NaN. A region with no measured pixel at all is dropped.
+        comp_mask = comp_mask & np.isfinite(deviation_map) & np.isfinite(z_grid)
+        if not np.any(comp_mask):
+            continue
         comp_devs = deviation_map[comp_mask]
         max_abs_dev = float(np.max(np.abs(comp_devs)))
         mean_dev = float(np.mean(comp_devs))
