@@ -1,56 +1,63 @@
 @import "tailwindcss";
 
+/*
+ * Surface design tokens.
+ * Idea: a stereo pair is two eyes. LEFT = warm red, RIGHT = cyan (the anaglyph convention).
+ * Cyan is the interface accent; red is reserved for "left view" and depressions; amber marks
+ * measurements. Chrome is cool graphite so the photographic 3D viewport is the loudest thing.
+ */
 @theme {
-  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: 'Schibsted Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --color-canvas: #F8F7F2;
-  --color-surface: #FFFFFF;
-  --color-surface-subtle: #F0EFE8;
-  --color-border-subtle: #E8E5DC;
-  --color-border-strong: #D5D1C5;
+  --color-ink: #0f1b24;
+  --color-paper: #f2f5f7;
+  --color-panel: #ffffff;
+  --color-line: #d8dfe4;
+  --color-line-strong: #c0cad1;
+  --color-muted: #5b6b76;
+  --color-faint: #8797a2;
+  --color-viewport: #0e151c;
 
-  --color-text-primary: #343832;
-  --color-text-secondary: #777D73;
-  --color-text-muted: #9BA297;
-
-  --color-sage: #9BAE98;
-  --color-sage-hover: #8A9E87;
-  --color-sage-dark: #3F513D;
-  --color-eucalyptus: #E7EDE4;
-  --color-eucalyptus-light: #F2F6F0;
-
-  --color-terracotta: #C98F78;
-  --color-terracotta-light: #F9EFEA;
-  --color-terracotta-dark: #8F543E;
+  --color-cyan: #17a9ba;
+  --color-cyan-strong: #0c6e7b;
+  --color-cyan-soft: #e0f4f7;
+  --color-red: #e4572e;
+  --color-red-strong: #a63a1b;
+  --color-red-soft: #fdece6;
+  --color-amber: #e7a700;
+  --color-amber-soft: #fff5d6;
 }
 
 @layer base {
-  * {
-    border-color: #E8E5DC;
-  }
-
+  * { border-color: var(--color-line); }
+  html { color-scheme: light; }
   body {
-    background-color: #F8F7F2;
-    color: #343832;
+    background: var(--color-paper);
+    color: var(--color-ink);
     font-family: var(--font-sans);
-    line-height: 1.6;
-    letter-spacing: -0.01em;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
   }
-
-  /* Custom subtle scrollbar */
-  ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-  ::-webkit-scrollbar-track {
-    background: #F8F7F2;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: #E8E5DC;
-    border-radius: 9999px;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: #D5D1C5;
+  :focus-visible { outline: 2px solid var(--color-cyan); outline-offset: 2px; border-radius: 4px; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: var(--color-line-strong); border-radius: 9999px; }
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
   }
 }
+
+/* Numeric readouts: tabular figures so changing values do not jitter. */
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+
+/* Offset-pair motif (left red / right cyan) used on the brand mark and the empty states. */
+.pair-mark { position: relative; display: inline-block; width: 22px; height: 16px; }
+.pair-mark::before, .pair-mark::after {
+  content: ''; position: absolute; inset: 0; border-radius: 4px; mix-blend-mode: multiply;
+}
+.pair-mark::before { background: var(--color-red); transform: translateX(-3px); }
+.pair-mark::after { background: var(--color-cyan); transform: translateX(3px); }
+/* On dark chrome the overlap must brighten (screen), not darken (multiply). */
+.on-dark .pair-mark::before, .on-dark .pair-mark::after { mix-blend-mode: screen; }
+
+input[type='range'] { accent-color: var(--color-cyan); }

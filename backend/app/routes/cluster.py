@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/cluster", tags=["cluster"])
 
 
 @router.get("/workers")
-async def get_cluster_workers():
+def get_cluster_workers():  # sync on purpose: Celery inspect() blocks; FastAPI runs this in its threadpool
     """
     Returns list of active Celery workers via inspect(timeout=1.5).
     In local mode or when Redis is unreachable, returns 200 with mode='local' and empty list.
@@ -75,7 +75,7 @@ async def get_cluster_workers():
 
 
 @router.get("/summary")
-async def get_cluster_summary():
+def get_cluster_summary():  # sync on purpose (see get_cluster_workers)
     """
     Returns counts of queued, processing, completed, and failed jobs,
     along with active worker assignments derived from job state.

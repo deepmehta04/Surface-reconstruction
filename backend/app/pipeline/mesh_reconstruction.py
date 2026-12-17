@@ -9,7 +9,7 @@ watertight manifold triangular mesh with surface normals and transferred vertex 
 """
 
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Tuple
 import os
 import logging
 import threading
@@ -52,48 +52,41 @@ def _ensure_pcm_in_namespace():
     This enables direct imports of backend.geometry.poisson without modifying
     Satyam's code or creating module collision with the main backend package.
     """
-    import backend
+    try:
+        import backend
+    except ImportError:
+        # Started from another working directory: make the repo root importable so that
+        # ``backend`` resolves to the namespace package this adapter extends.
+        import sys
+        if str(_REPO_ROOT) not in sys.path:
+            sys.path.append(str(_REPO_ROOT))
+        import backend
     pcm_path_str = str(_PCM_BACKEND.resolve())
     if _PCM_BACKEND.exists() and pcm_path_str not in backend.__path__:
         backend.__path__.append(pcm_path_str)
 
 
-def prepare_cloud_for_poisson(
-    source_ply: Path,
-    cleaned_ply: Path,
-    nb_neighbors: int = 20,
-    std_ratio: float = 2.0,
-    normal_knn: int = 30,
-) -> Dict[str, Any]:
+def _prepare_input(input_path: Path, output_path: Path, k: int, camera_location, max_points):
     """
-    Cleans a camera-frame point cloud and gives it camera-facing normals before Poisson.
-
-    Fixes two problems found in testing:
-    - Stray points (bad stereo matches) turned into spikes on the mesh (about 120 mm in a test
-      with 1% outliers). Statistical outlier removal drops them first.
-    - Poisson's own normal step orients normals by propagation with no camera reference, so
-      normals ended up pointing away from the camera (99.9% in tests). Here every normal is
-      oriented toward the camera at the origin, which is also much faster than propagation.
-
-    Works in the app's viewer frame and in the camera frame, because the camera is at (0, 0, 0)
-    in both. Satyam's code is not modified: when the PLY already has normals it only normalises them.
+    Optionally caps the point count and pre-computes camera-oriented normals.
+    Returns (path_to_use, temp_file_to_delete_or_None). Normals present in the PLY are kept.
     """
+    if camera_location is None and not max_points:
+        return input_path, None
     import numpy as np
     import open3d as o3d
 
-    pcd = o3d.io.read_point_cloud(str(source_ply))
-    n_input = len(pcd.points)
+    pcd = o3d.io.read_point_cloud(str(input_path))
     pcd.remove_non_finite_points()
-    n_removed_outliers = 0
-    if len(pcd.points) >= 1000:
-        before = len(pcd.points)
-        pcd, _ = pcd.remove_statistical_outlier(nb_neighbors=nb_neighbors, std_ratio=std_ratio)
-        n_removed_outliers = before - len(pcd.points)
-    pcd.estimate_normals(search_param=o3d.geometry.KDTreeSearchParamKNN(knn=max(10, normal_knn)))
-    pcd.orient_normals_towards_camera_location(np.zeros(3))
-    if not o3d.io.write_point_cloud(str(cleaned_ply), pcd, write_ascii=False, compressed=False):
-        raise IOError(f"Failed to write cleaned point cloud to {cleaned_ply}")
-    return {"input_points": n_input, "kept_points": len(pcd.points), "outliers_removed": n_removed_outliers}
+    if max_points and len(pcd.points) > max_points:
+        pcd = pcd.uniform_down_sample(int(np.ceil(len(pcd.points) / max_points)))
+    if camera_location is not None and not pcd.has_normals():
+        pcd.estimate_normals(o3d.geometry.KDTreeSearchParamKNN(knn=max(10, int(k))))
+        pcd.orient_normals_towards_camera_location(np.asarray(camera_location, dtype=np.float64))
+    temp_path = output_path.with_name(f".{output_path.stem}_poisson_input.ply")
+    temp_path.parent.mkdir(parents=True, exist_ok=True)
+    o3d.io.write_point_cloud(str(temp_path), pcd, write_ascii=False)
+    return temp_path, temp_path
 
 
 def reconstruct_surface_mesh(
@@ -107,7 +100,8 @@ def reconstruct_surface_mesh(
     n_threads: int = 1,
     output_display_ply_path: Optional[Path] = None,
     max_display_triangles: int = 3_000_000,
-    clean_cloud: bool = True,
+    camera_location: Optional[Tuple[float, float, float]] = None,
+    max_points: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Invokes Poisson Surface Reconstruction on an input PLY point cloud.
@@ -122,6 +116,10 @@ def reconstruct_surface_mesh(
         linear_fit: Whether to use linear interpolation for iso-surface extraction.
         output_display_ply_path: Optional path for decimated WebGL preview mesh.
         max_display_triangles: Maximum triangles threshold before decimating preview mesh.
+        camera_location: When given (stereo clouds: the origin), normals are oriented toward this
+            point. This replaces global tangent-plane propagation, which builds a graph over every
+            point and was OOM-killing the pipeline on a 4 GB machine for a 1280x720 pair.
+        max_points: Uniformly down-sample the cloud to at most this many points before solving.
 
     Returns:
         Dict containing reconstruction statistics (num_vertices, num_triangles, processing_time_sec, bounds, etc.).
@@ -155,19 +153,12 @@ def reconstruct_surface_mesh(
         f"(octree_depth={depth}, trim={density_trim_percent}%)"
     )
 
-    # Remove stray points and give every point a camera-facing normal before Poisson
-    # (fixes mesh spikes and inside-out normals found in testing).
-    cleaned_path = output_path.with_name(output_path.stem + "_input_clean.ply")
-    poisson_input = input_path
-    clean_stats: Dict[str, Any] = {}
-    if clean_cloud:
-        clean_stats = prepare_cloud_for_poisson(input_path, cleaned_path)
-        poisson_input = cleaned_path
+    prepared_path, temp_path = _prepare_input(input_path, output_path, k_neighbors, camera_location, max_points)
 
     try:
         with _POISSON_LOCK:
             result = run_poisson_reconstruction(
-                input_ply_path=poisson_input,
+                input_ply_path=prepared_path,
                 output_ply_path=output_path,
                 depth=depth,
                 density_trim_percent=density_trim_percent,
@@ -179,10 +170,10 @@ def reconstruct_surface_mesh(
                 max_display_triangles=max_display_triangles,
             )
     finally:
-        if clean_cloud and cleaned_path.exists():
-            cleaned_path.unlink()
-    result["cloud_cleaning"] = clean_stats
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
+    result["method"] = "poisson"
     logger.info(
         f"Surface mesh reconstruction complete: {result.get('num_vertices', 0):,} vertices, "
         f"{result.get('num_triangles', 0):,} triangles in {result.get('processing_time_sec', 0)}s"

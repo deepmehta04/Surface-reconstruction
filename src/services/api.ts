@@ -1,619 +1,379 @@
 /**
- * API Service for Surface — 3D Structural Surface Inspection
+ * API service for Surface.
  *
- * Manages communication with the real FastAPI photogrammetry backend when in 'backend' mode,
- * and maintains transparent isolation when in 'demo' mode.
- *
- * Real Processing Mode:
- *   - Submits multipart form data (left_image, right_image, optional calibration_file, metadata)
- *     to POST /api/inspections.
- *   - Polls GET /api/inspections/{id} for true pipeline status updates.
- *   - NEVER simulates progress timers or fabricates synthetic findings.
- *   - Propagates authentic backend error messages and pipeline failures.
- *
- * Demonstration Mode:
- *   - Uses local browser session storage with clearly disclosed sample data and simulated progression.
+ * Two modes:
+ *  - backend: talks to the FastAPI master (URL from the runtime setting, VITE_API_BASE_URL,
+ *             or the same origin when the API serves this UI). Never simulates anything.
+ *  - demo:    read-only viewer for ONE genuine result that the real pipeline produced and that
+ *             ships as static files in /samples/demo. No fake progress, no invented findings.
  */
 
 import type {
-  Inspection,
-  NewInspectionInput,
-  ExecutionMode,
-  PipelineStep,
-  Finding,
-  DeviationSummary,
-  ClusterWorkersResponse,
+  AnalysisProfile,
+  Capabilities,
   ClusterSummaryResponse,
-  StereoQuality,
-  CalibrationCheck,
+  ClusterWorkersResponse,
+  DeviationSummary,
+  ExecutionMode,
+  Finding,
+  Inspection,
+  MeshParams,
+  NewInspectionInput,
+  PipelineStep,
+  RunMeta,
 } from '../types/inspection';
-import { MOCK_INSPECTIONS, DEFAULT_PIPELINE_STEPS } from './mockData';
 
-// Configured base URL from Vite environment (e.g. "http://localhost:8000" or empty)
 const ENV_API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const SAME_ORIGIN = String(import.meta.env.VITE_SAME_ORIGIN || '') === '1';
+const KEY_MODE = 'surface_execution_mode';
+const KEY_URL = 'surface_backend_url';
 
-const STORAGE_KEY_MODE = 'surface_execution_mode';
-const SESSION_STORAGE_KEY = 'surface_inspections_session';
+export const DEMO_ID = 'DEMO-SAMPLE';
 
-/**
- * Returns whether a real backend API URL is provided in the environment.
- */
-export function isBackendConfigured(): boolean {
-  return Boolean(ENV_API_BASE_URL);
+/* ------------------------------------------------------------------ configuration */
+
+function safeGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function safeSet(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    /* storage may be blocked */
+  }
 }
 
-/**
- * Returns the currently configured backend base URL (if any).
- */
+/** Backend base URL. '' means "same origin". */
 export function getBackendBaseUrl(): string {
+  const runtime = safeGet(KEY_URL);
+  if (runtime) return runtime.replace(/\/$/, '');
   return ENV_API_BASE_URL;
 }
 
-/**
- * Returns the current execution mode: 'backend' or 'demo'.
- * Priority:
- * 1. User's explicit runtime selection stored in localStorage ('backend' | 'demo')
- * 2. Environment default: 'backend' if VITE_API_BASE_URL is set, otherwise 'demo'
- */
+export function setBackendBaseUrl(url: string) {
+  const clean = url.trim().replace(/\/$/, '');
+  safeSet(KEY_URL, clean || null);
+  window.dispatchEvent(new CustomEvent('surface-mode-changed'));
+}
+
+export function isBackendConfigured(): boolean {
+  return Boolean(getBackendBaseUrl()) || SAME_ORIGIN;
+}
+
 export function getExecutionMode(): ExecutionMode {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY_MODE);
-    if (saved === 'backend' || saved === 'demo') {
-      return saved;
-    }
-  } catch {
-    // LocalStorage access may be restricted
-  }
+  const saved = safeGet(KEY_MODE);
+  if (saved === 'backend' || saved === 'demo') return saved;
   return isBackendConfigured() ? 'backend' : 'demo';
 }
 
-/**
- * Sets the execution mode explicitly ('backend' or 'demo').
- */
-export function setExecutionMode(mode: ExecutionMode): void {
-  try {
-    localStorage.setItem(STORAGE_KEY_MODE, mode);
-  } catch {
-    // Ignore storage errors
-  }
+export function setExecutionMode(mode: ExecutionMode) {
+  safeSet(KEY_MODE, mode);
   window.dispatchEvent(new CustomEvent('surface-mode-changed', { detail: mode }));
 }
 
-/**
- * Resolves artifact URLs (such as .ply point clouds or cropped inspection images).
- * If the URL is relative (e.g., starts with "/api/"), prefixes it with the real backend base URL.
- */
-export function resolveArtifactUrl(url?: string): string | undefined {
+export function resolveArtifactUrl(url?: string | null): string | undefined {
   if (!url) return undefined;
-  if (
-    url.startsWith('http://') ||
-    url.startsWith('https://') ||
-    url.startsWith('blob:') ||
-    url.startsWith('data:')
-  ) {
-    return url;
-  }
-  if (url.startsWith('/samples/')) {
-    return url;
-  }
-  if (ENV_API_BASE_URL && url.startsWith('/')) {
-    return `${ENV_API_BASE_URL}${url}`;
-  }
-  return url;
+  if (/^(https?:|blob:|data:)/.test(url) || url.startsWith('/samples/')) return url;
+  const base = getBackendBaseUrl();
+  return base && url.startsWith('/') ? `${base}${url}` : url;
 }
 
-// ---------------------------------------------------------------------------
-// Normalization Helpers (Supports both snake_case from FastAPI and camelCase)
-// ---------------------------------------------------------------------------
+function apiUrl(path: string): string {
+  return `${getBackendBaseUrl()}${path}`;
+}
+
+async function errorDetail(res: Response): Promise<string> {
+  try {
+    const j = await res.json();
+    return typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail ?? j);
+  } catch {
+    return res.statusText || 'Request failed';
+  }
+}
+
+/* ------------------------------------------------------------------ normalisation */
+
+function num(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
 
 function normalizeFinding(f: any): Finding {
+  const dev = num(f.geometric_deviation_mm ?? f.geometricDeviationMm);
   return {
     id: f.id || 'Finding',
     type: f.type || 'surface_irregularity',
     confidence: typeof f.confidence === 'number' ? f.confidence : null,
-    geometricDeviationMm:
-      typeof f.geometricDeviationMm === 'number'
-        ? f.geometricDeviationMm
-        : typeof f.geometric_deviation_mm === 'number'
-        ? f.geometric_deviation_mm
-        : null,
-    deviationUnit:
-      f.deviationUnit ||
-      f.deviation_unit ||
-      (f.geometric_deviation_mm !== undefined || f.geometricDeviationMm !== undefined
-        ? 'mm'
-        : 'uncalibrated'),
-    description: f.description || 'Structural surface observation.',
-    imageCropUrl: resolveArtifactUrl(f.imageCropUrl || f.image_crop_url),
-    boundingBox2D: f.boundingBox2D || f.bounding_box_2d,
-    regionCenter3D: f.regionCenter3D || f.region_center_3d,
+    geometricDeviationMm: dev ?? null,
+    deviationUnit: f.deviation_unit || f.deviationUnit || (dev !== undefined ? 'mm' : 'uncalibrated'),
+    description: f.description || 'Surface observation.',
+    imageCropUrl: resolveArtifactUrl(f.image_crop_url || f.imageCropUrl),
+    boundingBox2D: f.bounding_box_2d || f.boundingBox2D,
+    regionCenter3D: f.region_center_3d || f.regionCenter3D,
   };
 }
 
-function normalizeStereoQuality(raw: any): StereoQuality | null {
+function normalizeDeviation(raw: any): DeviationSummary | null {
   if (!raw || typeof raw !== 'object') return null;
   return {
-    mode: raw.mode,
-    verdict: raw.verdict,
-    messages: Array.isArray(raw.messages) ? raw.messages.map(String) : [],
-    validFraction: raw.validFraction ?? raw.valid_fraction,
+    rmseMm: num(raw.rmse_mm),
+    maxDepressionMm: num(raw.max_depression_mm),
+    maxBulgeMm: num(raw.max_bulge_mm),
+    sigmaMm: num(raw.sigma_mm),
+    thresholdMm: num(raw.threshold_mm),
+    inlierFraction: num(raw.inlier_fraction),
+    regionCount: num(raw.region_count),
+    planeNormal: raw.plane_normal,
+    planeOffsetMm: num(raw.plane_offset_mm),
+    validPixelFraction: num(raw.valid_pixel_fraction),
   };
 }
 
-function normalizeCalibrationCheck(raw: any): CalibrationCheck | null {
+function normalizeMeta(raw: any): RunMeta | null {
   if (!raw || typeof raw !== 'object') return null;
+  const ms = raw.mesh_stats || {};
   return {
-    verdict: raw.verdict,
-    message: raw.message,
-    medianErrorPx: raw.medianErrorPx ?? raw.median_error_px ?? null,
+    units: raw.units,
+    matcher: raw.matcher,
+    workingSizePx: raw.working_size_px,
+    originalSizePx: raw.original_size_px,
+    imageScale: num(raw.image_scale),
+    baselineMm: num(raw.baseline_mm),
+    focalLengthPx: num(raw.focal_length_px),
+    doffsPx: num(raw.doffs_px),
+    depthMm: raw.depth_mm,
+    boundsMm: raw.bounds_mm,
+    stageSeconds: raw.stage_seconds,
+    meshStats: {
+      numVertices: num(ms.num_vertices),
+      numTriangles: num(ms.num_triangles),
+      isWatertight: typeof ms.is_watertight === 'boolean' ? ms.is_watertight : undefined,
+      processingTimeSec: num(ms.processing_time_sec),
+    },
   };
 }
 
-function normalizeDeviationSummary(raw: any): DeviationSummary | null {
-  if (!raw || typeof raw !== 'object') return null;
+const FALLBACK_STEPS: PipelineStep[] = [
+  { id: 'prepare', label: 'Preparing images', description: 'Rectifying the stereo pair.', status: 'waiting' },
+  { id: 'depth', label: 'Matching stereo', description: 'Estimating disparity.', status: 'waiting' },
+  { id: 'surface', label: 'Building 3D model', description: 'Point cloud and mesh.', status: 'waiting' },
+  { id: 'deviations', label: 'Surface deviation', description: 'Reference-plane analysis.', status: 'waiting' },
+  { id: 'damage', label: 'Crack classification', description: 'Neural classifier.', status: 'waiting' },
+  { id: 'results', label: 'Preparing results', description: 'Packaging outputs.', status: 'waiting' },
+];
+
+export function normalizeInspection(data: any, demo = false): Inspection {
+  const steps: PipelineStep[] =
+    Array.isArray(data.steps) && data.steps.length
+      ? data.steps.map((s: any) => ({
+          id: s.id,
+          label: s.label,
+          description: s.description || '',
+          status: s.status || 'waiting',
+          worker: s.worker ?? null,
+          durationSec: num(s.duration_sec ?? s.durationSec) ?? null,
+        }))
+      : FALLBACK_STEPS;
+  const c = data.calibration || {};
   return {
-    rmseMm: typeof raw.rmseMm === 'number' ? raw.rmseMm : raw.rmse_mm,
-    maxDepressionMm: typeof raw.maxDepressionMm === 'number' ? raw.maxDepressionMm : raw.max_depression_mm,
-    maxBulgeMm: typeof raw.maxBulgeMm === 'number' ? raw.maxBulgeMm : raw.max_bulge_mm,
-    sigmaMm: typeof raw.sigmaMm === 'number' ? raw.sigmaMm : raw.sigma_mm,
-    thresholdMm: typeof raw.thresholdMm === 'number' ? raw.thresholdMm : raw.threshold_mm,
-    inlierFraction: typeof raw.inlierFraction === 'number' ? raw.inlierFraction : raw.inlier_fraction,
-    regionCount: typeof raw.regionCount === 'number' ? raw.regionCount : raw.region_count,
-    planeNormal: raw.planeNormal || raw.plane_normal,
-    planeOffsetMm: typeof raw.planeOffsetMm === 'number' ? raw.planeOffsetMm : raw.plane_offset_mm,
-    validPixelFraction: typeof raw.validPixelFraction === 'number' ? raw.validPixelFraction : raw.valid_pixel_fraction,
-  };
-}
-
-export function normalizeInspection(data: any, forceDemoFlag?: boolean): Inspection {
-  const currentStep =
-    typeof data.current_step_index === 'number'
-      ? data.current_step_index
-      : typeof data.currentStepIndex === 'number'
-      ? data.currentStepIndex
-      : 0;
-  const status = data.status || 'processing';
-
-  // Build steps if missing from backend
-  let steps: PipelineStep[] = [];
-  if (Array.isArray(data.steps) && data.steps.length > 0) {
-    steps = data.steps.map((s: any) => ({
-      id: s.id,
-      label: s.label,
-      description: s.description || '',
-      status: s.status || 'waiting',
-      worker: s.worker ?? null,
-      durationSec: typeof s.duration_sec === 'number' ? s.duration_sec : (typeof s.durationSec === 'number' ? s.durationSec : null),
-    }));
-  } else {
-    steps = DEFAULT_PIPELINE_STEPS.map((s, idx) => {
-      let stepStatus: 'waiting' | 'active' | 'completed' | 'failed' = 'waiting';
-      if (status === 'completed') {
-        stepStatus = 'completed';
-      } else if (status === 'failed') {
-        if (idx < currentStep) stepStatus = 'completed';
-        else if (idx === currentStep) stepStatus = 'failed';
-        else stepStatus = 'waiting';
-      } else {
-        if (idx < currentStep) stepStatus = 'completed';
-        else if (idx === currentStep) stepStatus = 'active';
-        else stepStatus = 'waiting';
-      }
-      return { ...s, status: stepStatus, worker: null, durationSec: null };
-    });
-  }
-
-  const rawFindings = Array.isArray(data.findings) ? data.findings : [];
-  const findings: Finding[] = rawFindings.map(normalizeFinding);
-
-  const isDemo =
-    forceDemoFlag !== undefined
-      ? forceDemoFlag
-      : data.isDemoMode !== undefined
-      ? Boolean(data.isDemoMode)
-      : data.is_demo_mode !== undefined
-      ? Boolean(data.is_demo_mode)
-      : false;
-
-  const inspectionId = data.id || `INSP-${Date.now()}`;
-  const rectifiedLeftCandidate =
-    data.rectifiedLeftUrl ||
-    data.rectified_left_url ||
-    (status === 'completed' && data.id ? `/api/inspections/${data.id}/artifacts/rectified_left.png` : undefined);
-
-  return {
-    id: inspectionId,
-    name: data.name || 'Structural surface inspection',
-    surfaceType: data.surfaceType || data.surface_type || 'Concrete surface',
-    createdAt: data.createdAt || data.created_at || new Date().toISOString(),
-    status,
-    currentStepIndex: currentStep,
+    id: data.id,
+    name: data.name || 'Untitled reconstruction',
+    surfaceType: data.surface_type || data.surfaceType || '',
+    createdAt: data.created_at || data.createdAt || new Date().toISOString(),
+    status: data.status || 'processing',
+    currentStepIndex: data.current_step_index ?? data.currentStepIndex ?? 0,
     steps,
     leftImage: {
-      name: data.leftImage?.name || data.left_image?.name || 'left_camera_view.jpg',
-      url: resolveArtifactUrl(data.leftImage?.url || data.left_image?.url || '/samples/sample_left.jpg') || '',
-      dimensions: data.leftImage?.dimensions || data.left_image?.dimensions,
-      sizeBytes: data.leftImage?.sizeBytes || data.left_image?.size_bytes,
+      name: data.left_image?.name || 'left',
+      url: resolveArtifactUrl(data.left_image?.url) || '',
+      dimensions: data.left_image?.dimensions,
+      sizeBytes: data.left_image?.size_bytes,
     },
     rightImage: {
-      name: data.rightImage?.name || data.right_image?.name || 'right_camera_view.jpg',
-      url: resolveArtifactUrl(data.rightImage?.url || data.right_image?.url || '/samples/sample_right.jpg') || '',
-      dimensions: data.rightImage?.dimensions || data.right_image?.dimensions,
-      sizeBytes: data.rightImage?.sizeBytes || data.right_image?.size_bytes,
+      name: data.right_image?.name || 'right',
+      url: resolveArtifactUrl(data.right_image?.url) || '',
+      dimensions: data.right_image?.dimensions,
+      sizeBytes: data.right_image?.size_bytes,
     },
     calibration: {
-      fileName: data.calibration?.fileName || data.calibration?.file_name || 'camera_calibration.json',
-      baselineDistanceMm: data.calibration?.baselineDistanceMm ?? data.calibration?.baseline_distance_mm,
-      focalLengthPx: data.calibration?.focalLengthPx ?? data.calibration?.focal_length_px,
-      imageResolution: data.calibration?.imageResolution ?? data.calibration?.image_resolution,
-      status: data.calibration?.status || 'unverified',
-      notes: data.calibration?.notes,
+      fileName: c.file_name || 'calibration',
+      baselineDistanceMm: num(c.baseline_distance_mm),
+      focalLengthPx: num(c.focal_length_px),
+      imageResolution: c.image_resolution,
+      doffsPx: num(c.doffs_px),
+      sourceFormat: c.source_format,
+      status: c.status || 'unverified',
+      notes: c.notes,
     },
-    reconstructionMethod:
-      data.reconstructionMethod || data.reconstruction_method || 'Automatic surface reconstruction',
-    processingDurationSec: data.processingDurationSec ?? data.processing_duration_sec,
-    pointCloudUrl: resolveArtifactUrl(data.pointCloudUrl || data.point_cloud_url),
-    pointCount: data.pointCount ?? data.point_count,
-    meshUrl: resolveArtifactUrl(data.meshUrl || data.mesh_url),
-    triangleCount: data.triangleCount ?? data.triangle_count,
-    meshStatus: data.meshStatus || data.mesh_status || (data.meshUrl || data.mesh_url ? 'completed' : undefined),
-    meshError: data.meshError || data.mesh_error,
-    rectifiedLeftUrl: resolveArtifactUrl(rectifiedLeftCandidate) || resolveArtifactUrl(data.leftImage?.url || data.left_image?.url),
-    deviationSummary: normalizeDeviationSummary(data.deviationSummary || data.deviation_summary),
-    deviationHeatmapUrl: resolveArtifactUrl(data.deviationHeatmapUrl || data.deviation_heatmap_url),
-    classifierStatus: data.classifierStatus || data.classifier_status || null,
-    classifierError: data.classifierError || data.classifier_error || null,
-    rigMode: data.rigMode || data.rig_mode || null,
-    stereoQuality: normalizeStereoQuality(data.stereoQuality || data.stereo_quality),
-    calibrationCheck: normalizeCalibrationCheck(data.calibrationCheck || data.calibration_check),
-    findings,
-    isDemoMode: isDemo,
-    failureMessage: data.failureMessage || data.failure_message,
+    reconstructionMethod: data.reconstruction_method || '',
+    processingDurationSec: num(data.processing_duration_sec),
+    pointCloudUrl: resolveArtifactUrl(data.point_cloud_url),
+    pointCount: num(data.point_count),
+    meshUrl: resolveArtifactUrl(data.mesh_url),
+    triangleCount: num(data.triangle_count),
+    meshStatus: data.mesh_status || undefined,
+    meshError: data.mesh_error || undefined,
+    meshMethod: data.mesh_method || undefined,
+    meshParams: data.mesh_params as MeshParams | undefined,
+    meshRevision: data.mesh_revision ?? 0,
+    rectifiedLeftUrl: resolveArtifactUrl(data.rectified_left_url),
+    rectifiedRightUrl: resolveArtifactUrl(data.rectified_right_url),
+    disparityUrl: resolveArtifactUrl(data.disparity_url),
+    deviationSummary: normalizeDeviation(data.deviation_summary),
+    deviationHeatmapUrl: resolveArtifactUrl(data.deviation_heatmap_url) ?? null,
+    classifierStatus: data.classifier_status ?? null,
+    classifierError: data.classifier_error ?? null,
+    analysisProfile: data.analysis_profile || undefined,
+    matcher: data.matcher || undefined,
+    runMeta: normalizeMeta(data.run_meta),
+    findings: (data.findings || []).map(normalizeFinding),
+    isDemoMode: demo || Boolean(data.is_demo_mode),
+    failureMessage: data.failure_message || undefined,
   };
 }
 
-// ---------------------------------------------------------------------------
-// Demo Session Storage
-// ---------------------------------------------------------------------------
+/* ------------------------------------------------------------------ inspections */
 
-function getStoredDemoInspections(): Inspection[] {
-  try {
-    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
-    if (raw) {
-      return JSON.parse(raw);
-    }
-  } catch (e) {
-    console.warn('Failed to parse session inspections:', e);
-  }
-  return [...MOCK_INSPECTIONS];
+async function loadDemo(): Promise<Inspection> {
+  const res = await fetch('/samples/demo/inspection.json');
+  if (!res.ok) throw new Error('The bundled demo result is missing.');
+  return normalizeInspection(await res.json(), true);
 }
 
-function saveStoredDemoInspections(inspections: Inspection[]) {
-  try {
-    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(inspections));
-  } catch (e) {
-    console.warn('Failed to save session inspections:', e);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// API Methods
-// ---------------------------------------------------------------------------
-
-/**
- * Fetches the list of all inspections.
- * In 'backend' mode: queries GET /api/inspections. Throws on network/server error.
- * In 'demo' mode: queries local browser session storage.
- */
 export async function fetchInspections(): Promise<Inspection[]> {
-  const mode = getExecutionMode();
-
-  if (mode === 'backend') {
-    if (!ENV_API_BASE_URL) {
-      throw new Error(
-        'Backend URL is not configured. Please set VITE_API_BASE_URL in your environment or switch to Demo Mode.'
-      );
-    }
-
-    const res = await fetch(`${ENV_API_BASE_URL}/api/inspections`);
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-    }
-    const data = await res.json();
-    if (!Array.isArray(data)) {
-      throw new Error('Invalid backend response: expected an array of inspections.');
-    }
-    return data.map((item) => normalizeInspection(item, false));
-  }
-
-  // Demo mode
-  return getStoredDemoInspections();
+  if (getExecutionMode() === 'demo') return [await loadDemo()];
+  if (!isBackendConfigured()) throw new Error('No backend URL is set. Add one in Settings, or use the sample.');
+  const res = await fetch(apiUrl('/api/inspections'));
+  if (!res.ok) throw new Error(`Server returned ${res.status}: ${await errorDetail(res)}`);
+  const data = await res.json();
+  if (!Array.isArray(data)) throw new Error('Unexpected server response.');
+  return data.map((d) => normalizeInspection(d));
 }
 
-/**
- * Fetches a single inspection by its ID.
- * In 'backend' mode: queries GET /api/inspections/{id}.
- * In 'demo' mode: searches local browser session storage.
- */
 export async function fetchInspectionById(id: string): Promise<Inspection | null> {
-  const mode = getExecutionMode();
-
-  if (mode === 'backend') {
-    if (!ENV_API_BASE_URL) {
-      throw new Error('Backend URL is not configured.');
-    }
-
-    const res = await fetch(`${ENV_API_BASE_URL}/api/inspections/${id}`);
-    if (res.status === 404) {
-      return null;
-    }
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-    }
-    const data = await res.json();
-    return normalizeInspection(data, false);
-  }
-
-  // Demo mode
-  const all = getStoredDemoInspections();
-  return all.find((item) => item.id === id) || null;
+  if (getExecutionMode() === 'demo' || id === DEMO_ID) return id === DEMO_ID ? loadDemo() : null;
+  const res = await fetch(apiUrl(`/api/inspections/${encodeURIComponent(id)}`));
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Server returned ${res.status}: ${await errorDetail(res)}`);
+  return normalizeInspection(await res.json());
 }
 
-/**
- * Creates a new inspection from the upload form.
- *
- * In Real Mode:
- *   Submits multipart form data to POST /api/inspections.
- *   Throws immediately if the backend is unreachable or returns an error.
- *   Never generates fake results or simulated progress.
- *
- * In Demo Mode:
- *   Creates a session-stored demo inspection and schedules local demo progress.
- */
-export async function createInspection(
-  input: NewInspectionInput,
-  parsedCalibration?: {
-    baselineDistanceMm?: number;
-    focalLengthPx?: number;
-    notes?: string;
+export async function createInspection(input: NewInspectionInput): Promise<Inspection> {
+  if (getExecutionMode() === 'demo') {
+    throw new Error('Demo mode is view-only. Connect a backend (Settings) to reconstruct your own images.');
   }
-): Promise<Inspection> {
-  const mode = getExecutionMode();
-
-  if (mode === 'backend') {
-    if (!ENV_API_BASE_URL) {
-      throw new Error(
-        'Cannot submit to backend: VITE_API_BASE_URL is not set. Please configure the backend endpoint or switch to Demo mode.'
-      );
-    }
-
-    if (!input.leftImageFile || !input.rightImageFile) {
-      throw new Error('Both left and right stereo images are required for 3D reconstruction.');
-    }
-
-    const formData = new FormData();
-    formData.append('name', input.name.trim() || 'Structural surface inspection');
-    formData.append('surface_type', input.surfaceType);
-    formData.append('reconstruction_method', input.reconstructionMethod);
-    formData.append('left_image', input.leftImageFile);
-    formData.append('right_image', input.rightImageFile);
-    if (input.calibrationFile) {
-      formData.append('calibration_file', input.calibrationFile);
-    }
-
-    const res = await fetch(`${ENV_API_BASE_URL}/api/inspections`, {
-      method: 'POST',
-      body: formData,
-    });
-
-    if (!res.ok) {
-      let detail = '';
-      try {
-        const errJson = await res.json();
-        detail = errJson.detail || errJson.message || JSON.stringify(errJson);
-      } catch {
-        detail = await res.text();
-      }
-      throw new Error(`Backend error (${res.status} ${res.statusText}): ${detail || 'Processing request rejected'}`);
-    }
-
-    const created = await res.json();
-    return normalizeInspection(created, false);
+  if (!input.leftImageFile || !input.rightImageFile) throw new Error('Both a left and a right image are required.');
+  const fd = new FormData();
+  fd.append('name', input.name.trim() || 'Untitled reconstruction');
+  fd.append('surface_type', input.subject || 'General scene');
+  fd.append('left_image', input.leftImageFile);
+  fd.append('right_image', input.rightImageFile);
+  if (input.calibrationFile) fd.append('calibration_file', input.calibrationFile);
+  fd.append('options', JSON.stringify(input.options));
+  let res: Response;
+  try {
+    res = await fetch(apiUrl('/api/inspections'), { method: 'POST', body: fd });
+  } catch {
+    throw new Error('Could not reach the server. If it is on a free host it may be waking up; wait a minute and retry.');
   }
-
-  // --- Demo Mode Simulation ---
-  const newId = `INSP-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-  const newInspection: Inspection = {
-    id: newId,
-    name: input.name.trim() || 'Untitled inspection',
-    surfaceType: input.surfaceType || 'Concrete structural surface',
-    createdAt: new Date().toISOString(),
-    status: 'processing',
-    currentStepIndex: 0,
-    steps: DEFAULT_PIPELINE_STEPS.map((s, idx) => ({
-      ...s,
-      status: idx === 0 ? 'active' : 'waiting',
-    })),
-    leftImage: {
-      name: input.leftImageFile?.name || 'left_camera_view.jpg',
-      url: input.leftImageFile ? URL.createObjectURL(input.leftImageFile) : '/samples/sample_left.jpg',
-      sizeBytes: input.leftImageFile?.size || 3800000,
-      dimensions: '3840 × 2160 px',
-    },
-    rightImage: {
-      name: input.rightImageFile?.name || 'right_camera_view.jpg',
-      url: input.rightImageFile ? URL.createObjectURL(input.rightImageFile) : '/samples/sample_right.jpg',
-      sizeBytes: input.rightImageFile?.size || 3780000,
-      dimensions: '3840 × 2160 px',
-    },
-    calibration: {
-      fileName: input.calibrationFile?.name || 'camera_calibration.json',
-      baselineDistanceMm: parsedCalibration?.baselineDistanceMm || 120.5,
-      focalLengthPx: parsedCalibration?.focalLengthPx || 1420.8,
-      status: input.calibrationFile ? 'valid' : 'unverified',
-      notes:
-        parsedCalibration?.notes ||
-        (input.calibrationFile
-          ? 'Parameters parsed from uploaded file.'
-          : 'Default stereo geometry parameters applied.'),
-    },
-    reconstructionMethod: input.reconstructionMethod,
-    processingDurationSec: 0,
-    pointCloudUrl: '/samples/concrete_wall_surface.ply',
-    pointCount: 19200,
-    findings: [
-      {
-        id: 'Finding 01',
-        type: 'potential_crack',
-        confidence: 0.94,
-        geometricDeviationMm: 3.42,
-        deviationUnit: 'mm',
-        description: 'Continuous vertical fissure with 3.42 mm out-of-plane surface indentation.',
-        boundingBox2D: { x: 380, y: 220, width: 140, height: 260 },
-        regionCenter3D: [35, 10, -3.8],
-      },
-      {
-        id: 'Finding 02',
-        type: 'surface_irregularity',
-        confidence: 0.78,
-        geometricDeviationMm: 1.15,
-        deviationUnit: 'mm',
-        description: 'Localised surface depression along aggregate boundary with 1.15 mm displacement.',
-        boundingBox2D: { x: 620, y: 440, width: 90, height: 80 },
-        regionCenter3D: [-60, -45, -1.2],
-      },
-    ],
-    isDemoMode: true,
-  };
-
-  const stored = getStoredDemoInspections();
-  saveStoredDemoInspections([newInspection, ...stored]);
-
-  return newInspection;
+  if (!res.ok) throw new Error(await errorDetail(res));
+  return normalizeInspection(await res.json());
 }
 
-/**
- * Polls the backend inspection status at regular intervals until completion or failure.
- * Returns an unsubscription function to stop polling when the component unmounts.
- */
 export function pollInspectionStatus(
   id: string,
-  onUpdate: (inspection: Inspection) => void,
-  onError: (err: Error) => void,
-  intervalMs = 2500
+  onUpdate: (i: Inspection) => void,
+  onError: (e: Error) => void,
+  intervalMs = 1500,
 ): () => void {
-  let isCancelled = false;
-  let timerId: ReturnType<typeof setTimeout> | null = null;
-
-  const check = async () => {
-    if (isCancelled) return;
+  let cancelled = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const tick = async () => {
+    if (cancelled) return;
     try {
-      const inspection = await fetchInspectionById(id);
-      if (isCancelled) return;
-
-      if (!inspection) {
-        onError(new Error(`Inspection ${id} was not found on the backend.`));
-        return;
-      }
-
-      onUpdate(inspection);
-
-      // Stop polling once finished or failed
-      if (inspection.status === 'completed' || inspection.status === 'failed') {
-        return;
-      }
-
-      timerId = setTimeout(check, intervalMs);
-    } catch (err: any) {
-      if (isCancelled) return;
-      onError(err instanceof Error ? err : new Error(String(err)));
-      timerId = setTimeout(check, intervalMs);
+      const i = await fetchInspectionById(id);
+      if (cancelled) return;
+      if (!i) return onError(new Error(`Reconstruction ${id} was not found.`));
+      onUpdate(i);
+      if (i.status === 'completed' || i.status === 'failed') return;
+    } catch (e) {
+      if (cancelled) return;
+      onError(e instanceof Error ? e : new Error(String(e)));
     }
+    timer = setTimeout(tick, intervalMs);
   };
-
-  // Trigger initial fetch immediately
-  check();
-
+  tick();
   return () => {
-    isCancelled = true;
-    if (timerId) clearTimeout(timerId);
+    cancelled = true;
+    if (timer) clearTimeout(timer);
   };
 }
 
-/**
- * DEMO ONLY: Used for local demonstration mode progression.
- * Never called in real processing mode.
- */
-export function updateInspectionProgress(
-  id: string,
-  stepIndex: number,
-  isFinished = false,
-  failureMessage?: string
-): Inspection | null {
-  const all = getStoredDemoInspections();
-  const index = all.findIndex((i) => i.id === id);
-  if (index === -1) return null;
-
-  const inspection = { ...all[index] };
-  inspection.currentStepIndex = stepIndex;
-
-  if (failureMessage) {
-    inspection.status = 'failed';
-    inspection.failureMessage = failureMessage;
-    inspection.steps = inspection.steps.map((s, idx) => {
-      if (idx < stepIndex) return { ...s, status: 'completed' as const };
-      if (idx === stepIndex) return { ...s, status: 'failed' as const };
-      return { ...s, status: 'waiting' as const };
-    });
-  } else if (isFinished || stepIndex >= inspection.steps.length - 1) {
-    inspection.status = 'completed';
-    inspection.processingDurationSec = 36;
-    inspection.steps = inspection.steps.map((s) => ({ ...s, status: 'completed' as const }));
-  } else {
-    inspection.status = 'processing';
-    inspection.steps = inspection.steps.map((s, idx) => {
-      if (idx < stepIndex) return { ...s, status: 'completed' as const };
-      if (idx === stepIndex) return { ...s, status: 'active' as const };
-      return { ...s, status: 'waiting' as const };
-    });
-  }
-
-  all[index] = inspection;
-  saveStoredDemoInspections(all);
-  return inspection;
+export async function remeshInspection(id: string, params: Partial<MeshParams>): Promise<Inspection> {
+  const res = await fetch(apiUrl(`/api/inspections/${encodeURIComponent(id)}/remesh`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) throw new Error(await errorDetail(res));
+  return normalizeInspection(await res.json());
 }
 
-/**
- * Queries cluster worker status from GET /api/cluster/workers.
- * Falls back safely in demo mode or if cluster route returns local mode.
- */
-export async function fetchClusterWorkers(): Promise<ClusterWorkersResponse> {
-  const currentMode = getExecutionMode();
-  if (currentMode === 'demo') {
-    return {
-      mode: 'local',
-      workers: [
-        {
-          name: 'demo-local-worker',
-          online: true,
-          activeJobs: [],
-          tasksDone: getStoredDemoInspections().length,
-        },
-      ],
-    };
-  }
+export async function deleteInspection(id: string): Promise<void> {
+  const res = await fetch(apiUrl(`/api/inspections/${encodeURIComponent(id)}`), { method: 'DELETE' });
+  if (!res.ok && res.status !== 404) throw new Error(await errorDetail(res));
+}
 
-  const baseUrl = getBackendBaseUrl();
-  const url = `${baseUrl}/api/cluster/workers`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch cluster workers: HTTP ${res.status}`);
+export function exportUrl(id: string, what: 'mesh' | 'pointcloud', format: string): string {
+  return apiUrl(`/api/inspections/${encodeURIComponent(id)}/export?what=${what}&format=${format}`);
+}
+
+/* ------------------------------------------------------------------ capabilities & cluster */
+
+export async function fetchCapabilities(): Promise<Capabilities> {
+  const res = await fetch(apiUrl('/api/capabilities'));
+  if (!res.ok) throw new Error(`Server returned ${res.status}`);
+  const d = await res.json();
+  const matchers: Capabilities['matchers'] = {};
+  for (const [k, v] of Object.entries<any>(d.matchers || {})) {
+    matchers[k] = { available: !!v.available, label: v.label, description: v.description, unavailableReason: v.unavailable_reason };
   }
-  const data = await res.json();
   return {
-    mode: (data.mode as 'local' | 'celery') || 'local',
-    workers: (data.workers || []).map((w: any) => ({
+    version: d.version,
+    executionMode: d.execution_mode,
+    matchers,
+    classifier: d.classifier,
+    analysisProfiles: d.analysis_profiles as { id: AnalysisProfile; label: string; description: string; available: boolean; note?: string | null }[],
+    meshMethods: d.mesh_methods,
+    exports: d.exports,
+    limits: { maxUploadMb: d.limits?.max_upload_mb ?? 60 },
+    defaults: d.defaults,
+    note: d.note,
+  };
+}
+
+export async function pingBackend(): Promise<{ ok: boolean; ms: number }> {
+  const t = performance.now();
+  try {
+    const res = await fetch(apiUrl('/api/health'), { cache: 'no-store' });
+    return { ok: res.ok, ms: Math.round(performance.now() - t) };
+  } catch {
+    return { ok: false, ms: Math.round(performance.now() - t) };
+  }
+}
+
+export async function fetchClusterWorkers(): Promise<ClusterWorkersResponse> {
+  if (getExecutionMode() === 'demo') return { mode: 'local', workers: [] };
+  const res = await fetch(apiUrl('/api/cluster/workers'));
+  if (!res.ok) throw new Error(`Failed to fetch cluster workers: HTTP ${res.status}`);
+  const d = await res.json();
+  return {
+    mode: d.mode || 'local',
+    workers: (d.workers || []).map((w: any) => ({
       name: String(w.name || ''),
       online: Boolean(w.online),
       activeJobs: Array.isArray(w.active_jobs) ? w.active_jobs.map(String) : [],
@@ -622,38 +382,20 @@ export async function fetchClusterWorkers(): Promise<ClusterWorkersResponse> {
   };
 }
 
-/**
- * Queries cluster job queue and execution summary from GET /api/cluster/summary.
- */
 export async function fetchClusterSummary(): Promise<ClusterSummaryResponse> {
-  const currentMode = getExecutionMode();
-  if (currentMode === 'demo') {
-    const demoJobs = getStoredDemoInspections();
-    return {
-      mode: 'local',
-      totalJobs: demoJobs.length,
-      queued: demoJobs.filter((j) => j.status === 'queued').length,
-      processing: demoJobs.filter((j) => j.status === 'processing').length,
-      completed: demoJobs.filter((j) => j.status === 'completed').length,
-      failed: demoJobs.filter((j) => j.status === 'failed').length,
-      activeAssignments: {},
-    };
+  if (getExecutionMode() === 'demo') {
+    return { mode: 'local', totalJobs: 1, queued: 0, processing: 0, completed: 1, failed: 0, activeAssignments: {} };
   }
-
-  const baseUrl = getBackendBaseUrl();
-  const url = `${baseUrl}/api/cluster/summary`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch cluster summary: HTTP ${res.status}`);
-  }
-  const data = await res.json();
+  const res = await fetch(apiUrl('/api/cluster/summary'));
+  if (!res.ok) throw new Error(`Failed to fetch cluster summary: HTTP ${res.status}`);
+  const d = await res.json();
   return {
-    mode: (data.mode as 'local' | 'celery') || 'local',
-    totalJobs: Number(data.total_jobs || 0),
-    queued: Number(data.queued || 0),
-    processing: Number(data.processing || 0),
-    completed: Number(data.completed || 0),
-    failed: Number(data.failed || 0),
-    activeAssignments: data.active_assignments || {},
+    mode: d.mode || 'local',
+    totalJobs: Number(d.total_jobs || 0),
+    queued: Number(d.queued || 0),
+    processing: Number(d.processing || 0),
+    completed: Number(d.completed || 0),
+    failed: Number(d.failed || 0),
+    activeAssignments: d.active_assignments || {},
   };
 }

@@ -20,7 +20,7 @@ export const Button: React.FC<ButtonProps> = ({
   ...props
 }) => {
   const baseClasses =
-    'inline-flex items-center justify-center font-medium rounded-lg transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#9BAE98]/40 disabled:opacity-40 disabled:cursor-not-allowed select-none cursor-pointer';
+    'inline-flex items-center justify-center font-medium rounded-lg transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#17A9BA]/40 disabled:opacity-40 disabled:cursor-not-allowed select-none cursor-pointer';
 
   const sizeClasses = {
     sm: 'text-xs px-3 py-1.5 gap-1.5',
@@ -30,15 +30,15 @@ export const Button: React.FC<ButtonProps> = ({
 
   const variantClasses = {
     primary:
-      'bg-[#9BAE98] hover:bg-[#8A9E87] active:bg-[#7D917A] text-white shadow-xs border border-[#8A9E87]',
+      'bg-[#17A9BA] hover:bg-[#1397A7] active:bg-[#0C6E7B] text-white shadow-xs border border-[#1397A7]',
     secondary:
-      'bg-white hover:bg-[#F0EFE8] active:bg-[#E8E5DC] text-[#343832] border border-[#E8E5DC] shadow-xs',
+      'bg-white hover:bg-[#E8EDF0] active:bg-[#D8DFE4] text-[#0F1B24] border border-[#D8DFE4] shadow-xs',
     outline:
-      'bg-transparent hover:bg-[#E7EDE4] active:bg-[#D9E2D5] text-[#343832] border border-[#D5D1C5]',
+      'bg-transparent hover:bg-[#E0F4F7] active:bg-[#D9E2D5] text-[#0F1B24] border border-[#C0CAD1]',
     ghost:
-      'bg-transparent hover:bg-[#F0EFE8] text-[#777D73] hover:text-[#343832] border border-transparent',
+      'bg-transparent hover:bg-[#E8EDF0] text-[#5B6B76] hover:text-[#0F1B24] border border-transparent',
     danger:
-      'bg-[#F9EFEA] hover:bg-[#F2DDD4] active:bg-[#EBD0C5] text-[#8F543E] border border-[#E8C9BD]',
+      'bg-[#FDECE6] hover:bg-[#F2DDD4] active:bg-[#EBD0C5] text-[#A63A1B] border border-[#E8C9BD]',
   };
 
   return (

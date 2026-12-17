@@ -1,243 +1,78 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Plus, Box, Calendar, AlertCircle, RefreshCw } from 'lucide-react';
-import { fetchInspections, getExecutionMode, setExecutionMode } from '../services/api';
-import type { Inspection, ExecutionMode } from '../types/inspection';
-import { StatusBadge } from '../components/common/Badge';
-import { Button } from '../components/common/Button';
+import { ArrowRight } from 'lucide-react';
+import { ViewerPanel } from '../components/viewer/ViewerPanel';
+import { fetchCapabilities, getExecutionMode } from '../services/api';
+import type { Capabilities } from '../types/inspection';
+
+const stages = [
+  ['Rectify', 'Calibration aligns both photos so matching points share a row.'],
+  ['Match', 'Every pixel gets a disparity: how far it shifted between the eyes.'],
+  ['Triangulate', 'Disparity + baseline + focal length give depth in millimetres.'],
+  ['Mesh', 'Points become a surface: smooth Poisson or an edge-keeping depth grid.'],
+];
 
 export const OverviewPage: React.FC = () => {
-  const [inspections, setInspections] = useState<Inspection[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useState<ExecutionMode>(getExecutionMode());
-
-  const loadData = () => {
-    fetchInspections()
-      .then((data) => {
-        setInspections(data);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setError(err.message || 'Unable to connect to inspection service.');
-        setLoading(false);
-      });
-  };
-
+  const [caps, setCaps] = useState<Capabilities | null>(null);
   useEffect(() => {
-    loadData();
-
-    const handleModeChange = (e: Event) => {
-      const customEvent = e as CustomEvent<ExecutionMode>;
-      if (customEvent.detail) setMode(customEvent.detail);
-      else setMode(getExecutionMode());
-      setLoading(true);
-      loadData();
-    };
-
-    window.addEventListener('surface-mode-changed', handleModeChange);
-    return () => window.removeEventListener('surface-mode-changed', handleModeChange);
+    if (getExecutionMode() === 'backend') fetchCapabilities().then(setCaps).catch(() => setCaps(null));
   }, []);
 
-  const recentInspections = inspections.slice(0, 3);
-
-  const formatDate = (isoString: string) => {
-    try {
-      const d = new Date(isoString);
-      return new Intl.DateTimeFormat('en-GB', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      }).format(d);
-    } catch {
-      return isoString;
-    }
-  };
-
   return (
-    <div className="space-y-12 md:space-y-16">
-      {/* Hero Welcome Section */}
-      <section className="pt-4 md:pt-8 max-w-2xl space-y-4">
-        <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#E7EDE4] text-[#3F513D] text-xs font-medium">
-          <span>Structural Surface Inspection</span>
+    <div className="space-y-16">
+      <section className="grid lg:grid-cols-[1fr_1.15fr] gap-8 items-center">
+        <div>
+          <h1 className="text-4xl sm:text-5xl font-bold tracking-tight leading-[1.08]">Two photographs in. A measured 3D model out.</h1>
+          <p className="mt-5 text-lg text-muted max-w-lg">
+            Surface turns a calibrated stereo pair into a metric point cloud and mesh of walls, objects or scenes, then lets you rotate, section, measure and export the result.
+          </p>
+          <div className="mt-7 flex flex-wrap gap-3">
+            <Link to="/new" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-ink text-white font-semibold hover:bg-black">Start a reconstruction <ArrowRight className="w-4 h-4" /></Link>
+            <Link to="/inspections/DEMO-SAMPLE" className="inline-flex items-center px-5 py-2.5 rounded-lg border border-line-strong font-medium hover:bg-panel">Explore a real result</Link>
+          </div>
+          <p className="mt-4 text-xs text-muted">The model on the right is a real output of this pipeline (synthetic concrete wall, 120.5 mm baseline). Drag to orbit.</p>
         </div>
-
-        <h1 className="text-3xl md:text-4xl font-semibold text-[#343832] tracking-tight leading-tight">
-          Understand your surface in three dimensions.
-        </h1>
-
-        <p className="text-sm md:text-base text-[#777D73] leading-relaxed">
-          Upload a stereo image pair to reconstruct the physical surface, measure geometric deviations,
-          and review potential cracks and surface irregularities.
-        </p>
-
-        <div className="pt-2 flex flex-wrap items-center gap-3">
-          <Link to="/new">
-            <Button
-              variant="primary"
-              size="lg"
-              icon={<Plus className="w-4 h-4" />}
-            >
-              Start a new inspection
-            </Button>
-          </Link>
-
-          <Link to="/inspections">
-            <Button variant="secondary" size="lg">
-              Browse previous inspections
-            </Button>
-          </Link>
+        <div className="h-[380px] lg:h-[440px]">
+          <ViewerPanel name="hero" meshUrl="/samples/demo/mesh.ply" autoRotateInitially minimal />
         </div>
       </section>
 
-      {/* 3-Step Simple How It Works */}
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4 border-t border-[#E8E5DC]">
-        <div className="space-y-1.5">
-          <span className="text-xs font-mono font-medium text-[#9BA297]">01</span>
-          <h2 className="text-sm font-semibold text-[#343832]">Upload stereo pair</h2>
-          <p className="text-xs text-[#777D73] leading-relaxed">
-            Provide left and right photographs along with your camera calibration file to establish spatial scale.
-          </p>
+      <section>
+        <h2 className="text-xl font-bold tracking-tight">What happens to your pair</h2>
+        <div className="mt-5 grid sm:grid-cols-2 lg:grid-cols-4 gap-px bg-line border border-line rounded-xl overflow-hidden">
+          {stages.map(([t, d], i) => (
+            <div key={t} className="bg-panel p-5">
+              <p className="text-xs text-faint num">Stage {i + 1}</p>
+              <p className="font-semibold mt-1">{t}</p>
+              <p className="text-sm text-muted mt-1.5">{d}</p>
+            </div>
+          ))}
         </div>
-
-        <div className="space-y-1.5">
-          <span className="text-xs font-mono font-medium text-[#9BA297]">02</span>
-          <h2 className="text-sm font-semibold text-[#343832]">Reconstruct surface</h2>
-          <p className="text-xs text-[#777D73] leading-relaxed">
-            Surface generates calibrated 3D coordinates, measures out-of-plane deviations, and detects anomalies.
-          </p>
-        </div>
-
-        <div className="space-y-1.5">
-          <span className="text-xs font-mono font-medium text-[#9BA297]">03</span>
-          <h2 className="text-sm font-semibold text-[#343832]">Review findings in 3D</h2>
-          <p className="text-xs text-[#777D73] leading-relaxed">
-            Explore the interactive point cloud, examine candidate damage regions, and verify measurements.
-          </p>
-        </div>
+        <p className="mt-3 text-sm text-muted">Optional analysis (plane deviation, crack classification) runs afterwards and is off unless you ask for it.</p>
       </section>
 
-      {/* Recent Inspections Section */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between pb-2 border-b border-[#E8E5DC]">
-          <h2 className="text-sm font-semibold text-[#343832]">Recent inspections</h2>
-          <Link
-            to="/inspections"
-            className="text-xs font-medium text-[#777D73] hover:text-[#343832] flex items-center gap-1 transition-colors"
-          >
-            <span>View all</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
+      <section className="grid md:grid-cols-2 gap-8">
+        <div>
+          <h2 className="text-xl font-bold tracking-tight">Runs on a cluster</h2>
+          <p className="mt-2 text-sm text-muted max-w-md">
+            A master API queues jobs on Redis; any number of workers (laptops, free cloud boxes, a GPU notebook) pull work, process it and upload results. Heavy, optional pieces such as PyTorch crack detection or RAFT-Stereo live only on workers that have them.
+          </p>
+          <Link to="/nodes" className="inline-block mt-3 text-sm font-medium text-cyan-strong hover:underline">See the cluster</Link>
         </div>
-
-        {loading ? (
-          <div className="py-10 text-center text-xs text-[#777D73] space-y-2">
-            <div className="w-4 h-4 border-2 border-[#9BAE98] border-t-transparent rounded-full animate-spin mx-auto" />
-            <p>Loading inspections...</p>
-          </div>
-        ) : error ? (
-          <div className="p-5 rounded-xl bg-[#F9EFEA] border border-[#E8C9BD] space-y-3 text-xs">
-            <div className="flex items-center gap-2 text-[#8F543E] font-medium">
-              <AlertCircle className="w-4 h-4 flex-shrink-0" />
-              <span>Backend connection error: {error}</span>
-            </div>
-            <p className="text-[#8F543E]/80 pl-6 leading-relaxed">
-              Real processing mode requires an active backend server. You can retry the connection or switch to Demo Mode.
-            </p>
-            <div className="pl-6 flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setLoading(true);
-                  setError(null);
-                  loadData();
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#E8C9BD] text-[#8F543E] font-medium hover:bg-[#F8F7F2] transition-colors cursor-pointer"
-              >
-                <RefreshCw className="w-3 h-3" />
-                <span>Retry connection</span>
-              </button>
-              {mode === 'backend' && (
-                <button
-                  type="button"
-                  onClick={() => setExecutionMode('demo')}
-                  className="px-3 py-1.5 rounded-lg bg-[#F0EFE8] border border-[#E8E5DC] text-[#343832] font-medium hover:bg-[#E8E5DC] transition-colors cursor-pointer"
-                >
-                  Switch to Demo Mode
-                </button>
-              )}
-            </div>
-          </div>
-        ) : recentInspections.length > 0 ? (
-          <div className="divide-y divide-[#E8E5DC] bg-white rounded-xl border border-[#E8E5DC] shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
-            {recentInspections.map((job) => {
-              const cracksCount = job.findings.filter((f) => f.type === 'potential_crack').length;
-              return (
-                <div
-                  key={job.id}
-                  className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[#F8F7F2]/60 transition-colors"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-sm text-[#343832]">{job.name}</span>
-                      <StatusBadge status={job.status} size="sm" />
-                      {job.isDemoMode && (
-                        <span className="text-[10px] font-mono text-[#777D73] bg-[#F8F7F2] px-1.5 py-0.2 rounded border border-[#E8E5DC]">
-                          Demo
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-3 text-xs text-[#777D73]">
-                      <span>{job.surfaceType}</span>
-                      <span>•</span>
-                      <span className="flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5 text-[#9BA297]" />
-                        {formatDate(job.createdAt)}
-                      </span>
-                      {job.status === 'completed' && (
-                        <>
-                          <span>•</span>
-                          <span className={cracksCount > 0 ? 'text-[#8F543E] font-medium' : 'text-[#777D73]'}>
-                            {cracksCount} {cracksCount === 1 ? 'crack flagged' : 'cracks flagged'}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <Link
-                      to={job.status === 'processing' ? `/inspections/${job.id}/progress` : `/inspections/${job.id}`}
-                    >
-                      <Button variant="secondary" size="sm">
-                        {job.status === 'completed' ? 'View 3D surface' : 'View status'}
-                      </Button>
-                    </Link>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="py-12 px-6 text-center bg-white rounded-xl border border-[#E8E5DC] space-y-3">
-            <div className="w-10 h-10 rounded-full bg-[#F0EFE8] flex items-center justify-center text-[#777D73] mx-auto">
-              <Box className="w-5 h-5" />
-            </div>
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-[#343832]">No inspections yet</p>
-              <p className="text-xs text-[#777D73] max-w-sm mx-auto">
-                Upload your first stereo image pair to begin inspecting physical surfaces in three dimensions.
-              </p>
-            </div>
-            <Link to="/new" className="inline-block pt-2">
-              <Button variant="primary" size="sm" icon={<Plus className="w-3.5 h-3.5" />}>
-                Start your first inspection
-              </Button>
-            </Link>
-          </div>
-        )}
+        <div className="rounded-xl border border-line bg-panel p-5">
+          <h3 className="text-sm font-semibold">This server can do</h3>
+          {!caps ? (
+            <p className="text-sm text-muted mt-2">{getExecutionMode() === 'demo' ? 'Sample mode: no server connected.' : 'Checking server…'}</p>
+          ) : (
+            <ul className="mt-3 space-y-2 text-sm">
+              {Object.entries(caps.matchers).map(([k, m]) => (
+                <li key={k} className="flex justify-between gap-3"><span>{m.label}</span><span className={m.available ? 'text-cyan-strong' : 'text-faint'}>{m.available ? 'available' : 'not installed'}</span></li>
+              ))}
+              <li className="flex justify-between gap-3"><span>Crack classifier</span><span className={caps.classifier.available ? 'text-cyan-strong' : 'text-faint'}>{caps.classifier.available ? 'available' : 'not installed'}</span></li>
+              <li className="flex justify-between gap-3"><span>Execution</span><span className="num">{caps.executionMode}</span></li>
+            </ul>
+          )}
+        </div>
       </section>
     </div>
   );

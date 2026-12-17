@@ -1,117 +1,139 @@
-import React, { useState, useEffect } from 'react';
-import { NavLink, Link, useLocation } from 'react-router-dom';
-import { Plus, Server, PlayCircle } from 'lucide-react';
-import { getExecutionMode, setExecutionMode, getBackendBaseUrl } from '../../services/api';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, NavLink } from 'react-router-dom';
+import { Plus, Settings, Check, AlertTriangle } from 'lucide-react';
+import {
+  getBackendBaseUrl,
+  getExecutionMode,
+  isBackendConfigured,
+  pingBackend,
+  setBackendBaseUrl,
+  setExecutionMode,
+} from '../../services/api';
 import type { ExecutionMode } from '../../types/inspection';
 
-export const Navbar: React.FC = () => {
-  const location = useLocation();
+const links = [
+  { to: '/', label: 'Home', end: true },
+  { to: '/new', label: 'Reconstruct' },
+  { to: '/inspections', label: 'Projects' },
+  { to: '/nodes', label: 'Cluster' },
+];
+
+const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [mode, setMode] = useState<ExecutionMode>(getExecutionMode());
-  const backendBaseUrl = getBackendBaseUrl();
+  const [url, setUrl] = useState(getBackendBaseUrl());
+  const [ping, setPing] = useState<{ ok: boolean; ms: number } | 'busy' | null>(null);
 
-  useEffect(() => {
-    const handleModeChange = (e: Event) => {
-      const customEvent = e as CustomEvent<ExecutionMode>;
-      if (customEvent.detail) {
-        setMode(customEvent.detail);
-      } else {
-        setMode(getExecutionMode());
-      }
-    };
-    window.addEventListener('surface-mode-changed', handleModeChange);
-    return () => window.removeEventListener('surface-mode-changed', handleModeChange);
-  }, []);
-
-  const toggleMode = () => {
-    const nextMode: ExecutionMode = mode === 'backend' ? 'demo' : 'backend';
-    setExecutionMode(nextMode);
-    setMode(nextMode);
+  const apply = (m: ExecutionMode) => {
+    setMode(m);
+    setExecutionMode(m);
+  };
+  const test = async () => {
+    setBackendBaseUrl(url);
+    setPing('busy');
+    setPing(await pingBackend());
   };
 
-  const navLinks = [
-    { to: '/', label: 'Overview' },
-    { to: '/new', label: 'New inspection' },
-    { to: '/inspections', label: 'Inspections' },
-    { to: '/nodes', label: 'Nodes' },
-  ];
+  return (
+    <div role="dialog" aria-label="Connection settings" className="absolute right-0 top-11 z-50 w-[22rem] max-w-[92vw] bg-panel border border-line rounded-xl shadow-xl p-4 space-y-4 text-sm">
+      <div>
+        <p className="font-semibold">Data source</p>
+        <div className="mt-2 grid grid-cols-2 rounded-lg bg-paper p-1 gap-1">
+          {(['backend', 'demo'] as const).map((m) => (
+            <button
+              key={m}
+              onClick={() => apply(m)}
+              className={`py-1.5 rounded-md text-xs font-medium cursor-pointer ${mode === m ? 'bg-panel shadow-sm text-ink' : 'text-muted hover:text-ink'}`}
+            >
+              {m === 'backend' ? 'Live backend' : 'Sample result'}
+            </button>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-muted">
+          {mode === 'backend'
+            ? 'Reconstructions run on the server below.'
+            : 'Read-only: opens one real result that was computed offline by this pipeline. Nothing is simulated.'}
+        </p>
+      </div>
+      <div>
+        <label className="font-semibold" htmlFor="backend-url">Backend URL</label>
+        <p className="text-xs text-muted">Leave empty when the API serves this page itself.</p>
+        <div className="mt-2 flex gap-2">
+          <input
+            id="backend-url"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://your-space.hf.space"
+            className="num flex-1 min-w-0 rounded-lg border border-line px-3 py-1.5 text-xs bg-panel"
+          />
+          <button onClick={test} className="px-3 rounded-lg bg-ink text-white text-xs font-medium cursor-pointer">Test</button>
+        </div>
+        {ping === 'busy' && <p className="mt-2 text-xs text-muted">Contacting server (a sleeping free host can take ~30 s)…</p>}
+        {ping && ping !== 'busy' && (
+          <p className={`mt-2 text-xs flex items-center gap-1.5 ${ping.ok ? 'text-cyan-strong' : 'text-red-strong'}`}>
+            {ping.ok ? <Check className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+            {ping.ok ? `Reachable in ${ping.ms} ms` : 'Not reachable. Check the URL, and that the server allows this site (CORS).'}
+          </p>
+        )}
+      </div>
+      <button onClick={onClose} className="text-xs text-muted hover:text-ink cursor-pointer">Close</button>
+    </div>
+  );
+};
+
+export const Navbar: React.FC = () => {
+  const [mode, setMode] = useState<ExecutionMode>(getExecutionMode());
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const sync = () => setMode(getExecutionMode());
+    window.addEventListener('surface-mode-changed', sync);
+    const away = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
+    document.addEventListener('mousedown', away);
+    return () => {
+      window.removeEventListener('surface-mode-changed', sync);
+      document.removeEventListener('mousedown', away);
+    };
+  }, []);
 
   return (
-    <header className="sticky top-0 z-40 bg-[#F8F7F2]/90 backdrop-blur-md border-b border-[#E8E5DC]">
-      <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-        {/* Brand */}
-        <div className="flex items-center gap-8">
-          <Link to="/" className="flex items-center gap-2.5 group">
-            <div className="w-7 h-7 rounded-md bg-[#9BAE98]/20 border border-[#9BAE98]/50 flex items-center justify-center text-[#4A5B48] transition-colors group-hover:bg-[#9BAE98]/30">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <polygon points="12 2 2 7 12 12 22 7 12 2" />
-                <polyline points="2 17 12 22 22 17" />
-                <polyline points="2 12 12 17 22 12" />
-              </svg>
-            </div>
-            <span className="font-semibold text-base text-[#343832] tracking-tight">
-              Surface
-            </span>
+    <header className="on-dark sticky top-0 z-40 bg-ink text-white">
+      <div className="px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-6 min-w-0">
+          <Link to="/" className="flex items-center gap-2.5 shrink-0" aria-label="Surface home">
+            <span className="pair-mark" aria-hidden />
+            <span className="font-bold tracking-tight text-[17px]">Surface</span>
           </Link>
-
-          {/* Navigation Items */}
-          <nav className="flex items-center gap-1 sm:gap-2">
-            {navLinks.map((item) => (
+          <nav className="flex items-center gap-0.5 overflow-x-auto">
+            {links.map((l) => (
               <NavLink
-                key={item.to}
-                to={item.to}
+                key={l.to}
+                to={l.to}
+                end={l.end}
                 className={({ isActive }) =>
-                  `px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
-                    isActive
-                      ? 'bg-[#E7EDE4] text-[#343832] font-semibold'
-                      : 'text-[#777D73] hover:text-[#343832] hover:bg-[#F0EFE8]'
-                  }`
+                  `px-3 py-1.5 rounded-md text-[13px] font-medium whitespace-nowrap transition-colors ${isActive ? 'bg-white/12 text-white' : 'text-white/65 hover:text-white'}`
                 }
               >
-                {item.label}
+                {l.label}
               </NavLink>
             ))}
           </nav>
         </div>
-
-        {/* Right Status & Action */}
-        <div className="flex items-center gap-3">
-          {/* Explicit Mode Indicator & Switcher */}
+        <div className="flex items-center gap-2 shrink-0" ref={ref}>
           <button
-            type="button"
-            onClick={toggleMode}
-            title={
-              mode === 'backend'
-                ? `Active: Real processing mode (${backendBaseUrl || 'URL unset'}). Click to switch to Demo mode.`
-                : 'Active: Demonstration mode (local simulation). Click to switch to Real Backend mode.'
-            }
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
-              mode === 'backend'
-                ? 'bg-[#E7EDE4] text-[#3F513D] border-[#D5E0D1] hover:bg-[#DCE5D8]'
-                : 'bg-[#F0EFE8] text-[#777D73] border-[#E8E5DC] hover:text-[#343832] hover:bg-[#E8E5DC]'
-            }`}
+            onClick={() => setOpen((o) => !o)}
+            className="relative inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium bg-white/10 hover:bg-white/15 cursor-pointer"
+            aria-expanded={open}
           >
-            {mode === 'backend' ? (
-              <>
-                <Server className="w-3 h-3 text-[#3F513D]" />
-                <span>Real backend</span>
-              </>
-            ) : (
-              <>
-                <PlayCircle className="w-3 h-3 text-[#9BA297]" />
-                <span>Demo mode</span>
-              </>
-            )}
+            <span className={`w-1.5 h-1.5 rounded-full ${mode === 'backend' ? (isBackendConfigured() ? 'bg-cyan' : 'bg-amber') : 'bg-red'}`} />
+            {mode === 'backend' ? 'Live backend' : 'Sample result'}
+            <Settings className="w-3.5 h-3.5 opacity-70" />
           </button>
-
-          {location.pathname !== '/new' && (
-            <Link
-              to="/new"
-              className="inline-flex items-center gap-1.5 text-xs font-medium px-3.5 py-1.5 rounded-lg bg-[#9BAE98] hover:bg-[#8A9E87] active:bg-[#7D917A] text-white shadow-xs border border-[#8A9E87] transition-all"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New inspection</span>
-            </Link>
-          )}
+          <Link to="/new" className="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-1.5 rounded-md bg-cyan text-ink hover:brightness-110">
+            <Plus className="w-3.5 h-3.5" />
+            New
+          </Link>
+          <div className="relative">{open && <SettingsPanel onClose={() => setOpen(false)} />}</div>
         </div>
       </div>
     </header>

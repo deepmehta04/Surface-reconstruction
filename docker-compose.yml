@@ -1,0 +1,34 @@
+# A real distributed cluster on one machine (or several):
+#   cp .env.deploy.example .env && docker compose up --build --scale worker=3
+# Open http://localhost:8000  ->  Cluster tab shows each worker pulling jobs.
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 3s, retries: 10 }
+
+  master:
+    build: { context: ., args: { WITH_ML: "${WITH_ML:-0}" } }
+    environment:
+      ROLE: master
+      SURFACE_EXECUTION: celery
+      REDIS_URL: redis://redis:6379/0
+      SURFACE_WORKER_TOKEN: ${SURFACE_WORKER_TOKEN:?set SURFACE_WORKER_TOKEN in .env}
+      SURFACE_CORS_ORIGINS: ${SURFACE_CORS_ORIGINS:-}
+      SURFACE_MAX_UPLOAD_MB: ${SURFACE_MAX_UPLOAD_MB:-60}
+    ports: ["8000:8000"]
+    volumes: ["surface-data:/data"]
+    depends_on: { redis: { condition: service_healthy } }
+
+  worker:
+    build: { context: ., args: { WITH_ML: "${WITH_ML:-0}" } }
+    environment:
+      ROLE: worker
+      REDIS_URL: redis://redis:6379/0
+      SURFACE_MASTER_URL: http://master:8000
+      SURFACE_WORKER_TOKEN: ${SURFACE_WORKER_TOKEN}
+    depends_on: [master]
+    deploy: { replicas: 2 }
+
+volumes:
+  surface-data:

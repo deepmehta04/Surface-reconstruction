@@ -18,6 +18,7 @@ from typing import Dict, List, Optional, Any
 import fcntl
 import json
 import os
+import shutil
 import threading
 import time
 import uuid
@@ -38,11 +39,19 @@ from ..models.inspection import (
 )
 from ..models.calibration import StereoCalibration
 from ..pipeline.runner import run_pipeline, PipelineExecutionResult
+from ..pipeline.options import PipelineOptions, MeshOptions
+from ..pipeline.grid_mesh import build_grid_mesh, choose_step
+from ..pipeline.mesh_reconstruction import reconstruct_surface_mesh
 from .. import settings
 
 
 # Base storage directory
-BASE_STORAGE_DIR = Path(__file__).resolve().parent.parent.parent / "storage" / "jobs"
+# Override with SURFACE_STORAGE_DIR to put jobs on a mounted volume / persistent disk in containers.
+BASE_STORAGE_DIR = (
+    Path(os.environ["SURFACE_STORAGE_DIR"]) / "jobs"
+    if os.environ.get("SURFACE_STORAGE_DIR")
+    else Path(__file__).resolve().parent.parent.parent / "storage" / "jobs"
+)
 
 
 class LeaseConflictError(Exception):
@@ -438,16 +447,6 @@ class JobManager:
             self._save_job_state(job)
             return True
 
-    @staticmethod
-    def _read_json_file(path: Path) -> Optional[Dict[str, Any]]:
-        """Reads a small JSON artifact; returns None if it is missing or unreadable."""
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            return data if isinstance(data, dict) else None
-        except (OSError, ValueError):
-            return None
-
     def apply_result(
         self,
         inspection_id: str,
@@ -511,12 +510,8 @@ class JobManager:
                 job.deviation_heatmap_url = None
 
             job.deviation_summary = deviation_summary
-            # Diagnostics written by the pipeline (also uploaded by distributed workers)
-            sq = self._read_json_file(job_dir / "stereo_quality.json")
-            job.stereo_quality = sq
-            job.calibration_check = self._read_json_file(job_dir / "calibration_check.json")
-            job.rig_mode = (sq or {}).get("rig_mode")
             job.failure_message = None
+            self._ingest_stage_meta_locked(job, job_dir)
 
             # Process findings, converting any dict inputs to Finding models
             parsed_findings: List[Finding] = []
@@ -537,7 +532,8 @@ class JobManager:
             job.classifier_error = classifier_error
 
             for s in job.steps:
-                s.status = "completed"
+                if s.status != "skipped":  # stages the profile never needed stay "skipped"
+                    s.status = "completed"
                 if worker and not s.worker:
                     s.worker = worker
 
@@ -1649,6 +1645,7 @@ class JobManager:
         calibration_summary: Optional[CalibrationSummary],
         raw_calibration_bytes: Optional[bytes] = None,
         dispatch_mode: Optional[str] = None,
+        options: Optional[PipelineOptions] = None,
     ) -> InspectionResponse:
         """
         Initializes a job directory, writes sanitized input files, records job state,
@@ -1677,6 +1674,9 @@ class JobManager:
             with open(job_dir / "calibration.json", "wb") as f:
                 f.write(raw_calibration_bytes)
 
+        if options is not None:
+            (job_dir / "options.json").write_text(options.to_json(), encoding="utf-8")
+
         left_meta = ImageFileMeta(
             name=left_filename,
             url=f"/api/inspections/{inspection_id}/artifacts/{left_path.name}",
@@ -1696,6 +1696,7 @@ class JobManager:
             left_meta=left_meta,
             right_meta=right_meta,
             calib_summary=calibration_summary,
+            options=options.to_dict() if options is not None else None,
         )
 
         with self._lock:
@@ -1712,6 +1713,7 @@ class JobManager:
                 left_path,
                 right_path,
                 calibration,
+                options,
             )
 
         return inspection
@@ -1723,6 +1725,7 @@ class JobManager:
         left_path: Path,
         right_path: Path,
         calibration: StereoCalibration,
+        options: Optional[PipelineOptions] = None,
     ):
         """Worker function executing the stereo pipeline in local thread-pool mode."""
         worker_name = settings.get_worker_name()
@@ -1760,6 +1763,7 @@ class JobManager:
                 right_image_path=right_path,
                 calibration=calibration,
                 on_step_change=on_step_change,
+                options=options,
             )
         except Exception as exc:
             self.apply_failure(
@@ -1790,6 +1794,107 @@ class JobManager:
                 failed_stage_index=result.failed_stage_index,
                 worker=worker_name,
             )
+
+    def _ingest_stage_meta_locked(self, job: InspectionResponse, job_dir: Path) -> None:
+        """
+        Copies the MEASURED facts the pipeline wrote to ``stage_meta.json`` into the API model and
+        publishes URLs for the intermediate images. Works for local runs and for workers on other
+        machines (they upload the same file). Missing file => fields simply stay empty.
+        """
+        base = f"/api/inspections/{job.id}/artifacts"
+        for attr, name in (
+            ("rectified_left_url", "rectified_left.png"),
+            ("rectified_right_url", "rectified_right.png"),
+            ("disparity_url", "disparity_vis.png"),
+        ):
+            setattr(job, attr, f"{base}/{name}" if (job_dir / name).exists() else None)
+        meta_file = job_dir / "stage_meta.json"
+        if not meta_file.is_file():
+            return
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        job.run_meta = meta
+        job.matcher = meta.get("matcher") or job.matcher
+        job.analysis_profile = meta.get("analysis_profile") or job.analysis_profile
+        job.mesh_method = meta.get("mesh_method") or job.mesh_method
+        job.mesh_params = meta.get("mesh_params") or job.mesh_params
+        if job.mesh_url and job.mesh_revision:
+            job.mesh_url = f"{job.mesh_url}?v={job.mesh_revision}"
+
+    def remesh(self, inspection_id: str, mesh_options: MeshOptions) -> InspectionResponse:
+        """
+        Rebuilds the surface mesh of a COMPLETED job with new settings (octree depth, trim,
+        method ...) from the artifacts already on disk - no need to redo stereo matching.
+        Heavy work runs outside the manager lock; only the state swap is locked.
+        """
+        mesh_options.validate()
+        with self._lock:
+            job = self._jobs.get(inspection_id)
+            if job is None:
+                raise KeyError(inspection_id)
+            if job.status != "completed":
+                raise ValueError("Re-meshing is only available once the reconstruction has completed.")
+        job_dir = self.storage_dir / inspection_id
+        ply_path = job_dir / "pointcloud.ply"
+        if not ply_path.is_file():
+            raise ValueError("This job has no point cloud to mesh.")
+
+        out_path = job_dir / f"mesh_{mesh_options.method}.ply"
+        if mesh_options.method == "grid":
+            meta = json.loads((job_dir / "stage_meta.json").read_text(encoding="utf-8")) if (job_dir / "stage_meta.json").is_file() else {}
+            intr = meta.get("intrinsics")
+            if not intr or not (job_dir / "disparity.npy").is_file() or not (job_dir / "rectified_left.png").is_file():
+                raise ValueError("Grid meshing needs the stored disparity map and camera intrinsics, which this job does not have.")
+            import cv2
+            import numpy as np
+            disparity = np.load(job_dir / "disparity.npy")
+            left = cv2.imread(str(job_dir / "rectified_left.png"))
+            valid = int((np.isfinite(disparity) & (disparity > 0.5)).sum())
+            stats = build_grid_mesh(
+                disparity=disparity, baseline_mm=intr["baseline_mm"], fx=intr["fx"], fy=intr["fy"],
+                cx=intr["cx"], cy=intr["cy"], left_bgr=left, output_path=out_path,
+                step=choose_step(valid), max_depth_jump=mesh_options.max_depth_jump,
+            )
+        else:
+            stats = reconstruct_surface_mesh(
+                point_cloud_ply_path=ply_path, output_mesh_ply_path=out_path,
+                depth=mesh_options.depth, density_trim_percent=mesh_options.density_trim_percent,
+                k_neighbors=mesh_options.k_neighbors, camera_location=(0.0, 0.0, 0.0),
+                max_points=mesh_options.max_points,
+            )
+        shutil.copyfile(out_path, job_dir / "mesh.ply")
+
+        with self._lock:
+            job = self._jobs[inspection_id]
+            job.mesh_revision += 1
+            job.mesh_status = "completed"
+            job.mesh_error = None
+            job.triangle_count = stats.get("num_triangles")
+            job.mesh_method = mesh_options.method
+            job.mesh_params = dict(mesh_options.__dict__)
+            job.mesh_url = f"/api/inspections/{inspection_id}/artifacts/mesh.ply?v={job.mesh_revision}"
+            if job.options is not None:
+                job.options["mesh"] = dict(mesh_options.__dict__)
+            if job.run_meta is not None:
+                job.run_meta["mesh_method"] = mesh_options.method
+                job.run_meta["mesh_stats"] = {k: v for k, v in stats.items() if k in ("num_vertices", "num_triangles", "is_watertight", "grid_step", "processing_time_sec")}
+            self._save_job_state(job)
+            return job
+
+    def delete_job(self, inspection_id: str) -> bool:
+        """Removes a FINISHED job and its files (free hosts have small disks). False if unknown."""
+        with self._lock:
+            job = self._jobs.get(inspection_id)
+            if job is None:
+                return False
+            if job.status in ("queued", "processing"):
+                raise ValueError("A running job cannot be deleted; wait for it to finish.")
+            del self._jobs[inspection_id]
+            self._fanout_states.pop(inspection_id, None)
+        shutil.rmtree(self.storage_dir / inspection_id, ignore_errors=True)
+        return True
 
     def get_job(self, inspection_id: str) -> Optional[InspectionResponse]:
         with self._lock:

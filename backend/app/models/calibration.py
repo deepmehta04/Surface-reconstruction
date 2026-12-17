@@ -61,6 +61,15 @@ class RectifiedStereoCalibration(BaseModel):
         gt=0,
         validation_alias=AliasChoices("image_height", "height", "h"),
     )
+    doffs_px: float = Field(
+        0.0,
+        validation_alias=AliasChoices("doffs_px", "doffs"),
+        description="Principal-point offset between rectified cameras (Middlebury 'doffs'). Z = f*B/(d + doffs)",
+    )
+    disparity_range: Optional[Tuple[float, float]] = Field(
+        None,
+        description="Optional [min, max] expected disparity in pixels; used to size the matcher search range.",
+    )
     reprojection_error_px: Optional[float] = Field(None, ge=0)
     notes: Optional[str] = None
 
@@ -142,5 +151,7 @@ class CalibrationSummary(BaseModel):
     baseline_distance_mm: Optional[float] = None
     focal_length_px: Optional[float] = None
     image_resolution: Optional[str] = None
+    doffs_px: Optional[float] = None
+    source_format: Optional[str] = None
     status: Literal["valid", "partial", "invalid", "unverified"] = "unverified"
     notes: Optional[str] = None

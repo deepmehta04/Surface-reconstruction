@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { AppLayout } from './components/layout/AppLayout';
 import { OverviewPage } from './pages/OverviewPage';
 import { NewInspectionPage } from './pages/NewInspectionPage';
@@ -7,6 +7,11 @@ import { HistoryPage } from './pages/HistoryPage';
 import { InspectionDetailPage } from './pages/InspectionDetailPage';
 import { InspectionProgressPage } from './pages/InspectionProgressPage';
 import { NodesPage } from './pages/NodesPage';
+
+const LegacyInspection: React.FC = () => {
+  const { id } = useParams();
+  return <Navigate to={`/inspections/${id}`} replace />;
+};
 
 export const App: React.FC = () => {
   return (
@@ -22,7 +27,7 @@ export const App: React.FC = () => {
 
           {/* Legacy & friendly redirects */}
           <Route path="history" element={<Navigate to="/inspections" replace />} />
-          <Route path="inspection/:id" element={<Navigate to="/inspections/:id" replace />} />
+          <Route path="inspection/:id" element={<LegacyInspection />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

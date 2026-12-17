@@ -30,7 +30,7 @@ import json
 import numpy as np
 import cv2
 import pytest
-import torch
+torch = __import__("pytest").importorskip("torch")
 import torch.nn as nn
 
 from app.models.inspection import Finding

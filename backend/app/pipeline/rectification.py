@@ -24,6 +24,8 @@ class RectifiedRigParams(NamedTuple):
     fy: float
     cx: float
     cy: float
+    doffs: float = 0.0                 # Z = fx*B/(d + doffs); 0 for most rigs
+    disparity_range: tuple | None = None
 
 
 def prepare_and_rectify(
@@ -76,6 +78,8 @@ def prepare_and_rectify(
             fy=fy,
             cx=cx,
             cy=cy,
+            doffs=float(calibration.doffs_px or 0.0),
+            disparity_range=calibration.disparity_range,
         )
 
     elif isinstance(calibration, FullStereoRigCalibration):
