@@ -1,3 +1,4 @@
+cat > .github/workflows/ci.yml <<'EOF'
 name: CI
 on: [push, pull_request]
 jobs:
@@ -7,9 +8,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/requirements-dev.txt }
+      - name: System libraries for Open3D
+        run: sudo apt-get update && sudo apt-get install -y libgl1 libgomp1
       - run: pip install -r backend/requirements-dev.txt
-      # Lean install on purpose: proves the app works WITHOUT PyTorch (torch-only tests are skipped).
-      - run: PYTHONPATH=. pytest backend/tests -q
+      - run: PYTHONPATH=. pytest backend/tests -q --tb=short
   frontend:
     runs-on: ubuntu-latest
     steps:
@@ -19,3 +21,5 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npm run build
+EOF
+git add .github && git commit -m "CI: install Open3D system libs" && git push
