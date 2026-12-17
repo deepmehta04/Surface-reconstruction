@@ -1,0 +1,4 @@
+# OPTIONAL: crack classifier (SDNET2018 model) and RAFT-Stereo matcher. Install on workers that should offer them.
+# CPU-only wheels are much smaller:  pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+torch>=2.2.0
+torchvision>=0.17.0

@@ -10,30 +10,30 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, size = 'md' })
   const configs: Record<InspectionStatus, { label: string; bg: string; text: string; dot: string; pulse: boolean }> = {
     completed: {
       label: 'Completed',
-      bg: 'bg-[#E7EDE4] border-[#D5E0D1]',
-      text: 'text-[#3F513D]',
-      dot: 'bg-[#5B7358]',
+      bg: 'bg-[#E0F4F7] border-[#BFE3E8]',
+      text: 'text-[#0C6E7B]',
+      dot: 'bg-[#0C6E7B]',
       pulse: false,
     },
     processing: {
       label: 'Processing',
-      bg: 'bg-[#F0EFE8] border-[#E8E5DC]',
-      text: 'text-[#343832]',
-      dot: 'bg-[#9BAE98]',
+      bg: 'bg-[#E8EDF0] border-[#D8DFE4]',
+      text: 'text-[#0F1B24]',
+      dot: 'bg-[#17A9BA]',
       pulse: true,
     },
     queued: {
       label: 'Queued',
-      bg: 'bg-[#F8F7F2] border-[#E8E5DC]',
-      text: 'text-[#777D73]',
-      dot: 'bg-[#9BA297]',
+      bg: 'bg-[#F2F5F7] border-[#D8DFE4]',
+      text: 'text-[#5B6B76]',
+      dot: 'bg-[#8797A2]',
       pulse: false,
     },
     failed: {
       label: 'Failed',
-      bg: 'bg-[#F9EFEA] border-[#E8C9BD]',
-      text: 'text-[#8F543E]',
-      dot: 'bg-[#C98F78]',
+      bg: 'bg-[#FDECE6] border-[#E8C9BD]',
+      text: 'text-[#A63A1B]',
+      dot: 'bg-[#E4572E]',
       pulse: false,
     },
   };
@@ -64,18 +64,18 @@ export const FindingBadge: React.FC<FindingBadgeProps> = ({ type }) => {
   const configs: Record<FindingType, { label: string; bg: string; text: string }> = {
     potential_crack: {
       label: 'Potential Crack',
-      bg: 'bg-[#F9EFEA] border-[#E8C9BD]',
-      text: 'text-[#8F543E]',
+      bg: 'bg-[#FDECE6] border-[#E8C9BD]',
+      text: 'text-[#A63A1B]',
     },
     surface_irregularity: {
       label: 'Surface Irregularity',
-      bg: 'bg-[#E7EDE4] border-[#D5E0D1]',
-      text: 'text-[#3F513D]',
+      bg: 'bg-[#E0F4F7] border-[#BFE3E8]',
+      text: 'text-[#0C6E7B]',
     },
     minor_anomaly: {
       label: 'Minor Anomaly',
-      bg: 'bg-[#F0EFE8] border-[#E8E5DC]',
-      text: 'text-[#777D73]',
+      bg: 'bg-[#E8EDF0] border-[#D8DFE4]',
+      text: 'text-[#5B6B76]',
     },
   };
 

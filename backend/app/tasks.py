@@ -29,6 +29,9 @@ from celery.exceptions import Ignore, Retry
 
 from .celery_app import celery_app
 from .pipeline.calibration_parser import parse_calibration, CalibrationValidationError
+from .pipeline.options import PipelineOptions
+from .pipeline.analysis import surface_findings
+from .pipeline.damage import classifier_availability
 from .pipeline.damage import (
     generate_tile_definitions,
     extract_tile_crop,
@@ -300,6 +303,86 @@ def _check_http_response(resp: httpx.Response, inspection_id: str, lease_token: 
     resp.raise_for_status()
 
 
+def _fetch_options(client: httpx.Client, inspection_id: str, manifest: dict, temp_dir: Path) -> PipelineOptions:
+    """
+    Downloads ``options.json`` when the master published one; otherwise returns the legacy
+    defaults, so jobs created before options existed run exactly as they used to.
+    """
+    name = manifest.get("options")
+    if not name:
+        return PipelineOptions.legacy_defaults()
+    resp = client.get(f"/api/inspections/{inspection_id}/artifacts/{name}")
+    resp.raise_for_status()
+    (temp_dir / name).write_bytes(resp.content)
+    return PipelineOptions.from_json(resp.content)
+
+
+def _complete_without_classifier(
+    client: httpx.Client,
+    headers: dict,
+    inspection_id: str,
+    worker_name: str,
+    stage_res,
+    options: PipelineOptions,
+    temp_dir: Path,
+    started: float,
+    classifier_status: Optional[str] = None,
+    classifier_error: Optional[str] = None,
+) -> bool:
+    """
+    Finishes a job whose profile has no crack-classification stage. The tile fan-out is skipped
+    entirely: findings (if any) come straight from the measured deviation regions.
+    """
+    if options.run_deviations:
+        damage = surface_findings(stage_res.deviation_regions, stage_res.rectified_left, temp_dir)
+    else:
+        damage = None
+    findings = damage.findings if damage else []
+
+    for crop in sorted(temp_dir.glob("finding_*.png")):
+        with open(crop, "rb") as fh:
+            up = client.post(
+                f"/api/internal/jobs/{inspection_id}/artifacts/{crop.name}",
+                headers=headers,
+                files={"file": (crop.name, fh, "image/png")},
+            )
+            up.raise_for_status()
+
+    skip_msg = (
+        "Crack classifier unavailable on this worker; geometric findings only."
+        if classifier_status == "unavailable"
+        else "Crack classification not requested for this analysis profile."
+    )
+    for idx, step_id, status, msg in (
+        (4, "damage", "skipped", skip_msg),
+        (5, "results", "completed", "Results ready"),
+    ):
+        client.post(
+            f"/api/internal/jobs/{inspection_id}/step",
+            headers=headers,
+            json={"index": idx, "step_id": step_id, "status": status, "worker": worker_name, "message": msg},
+        )
+
+    comp = client.post(
+        f"/api/internal/jobs/{inspection_id}/complete",
+        headers=headers,
+        json={
+            "point_count": int(stage_res.point_count or 0),
+            "mesh_status": stage_res.mesh_status or "unavailable",
+            "mesh_error": stage_res.mesh_error,
+            "triangle_count": stage_res.triangle_count,
+            "deviation_summary": stage_res.deviation_summary,
+            "findings": [f.model_dump() for f in findings],
+            "classifier_status": classifier_status or (damage.classifier_status if damage else None),
+            "classifier_error": classifier_error,
+            "duration_sec": round(time.perf_counter() - started, 2),
+            "worker": worker_name,
+        },
+    )
+    comp.raise_for_status()
+    return True
+
+
 def execute_worker_pipeline(
     inspection_id: str,
     lease_token: int = 1,
@@ -447,12 +530,14 @@ def execute_worker_pipeline(
 
             # 4. Execute pipeline
             try:
+                options = _fetch_options(client, inspection_id, manifest, temp_dir)
                 result: PipelineExecutionResult = run_pipeline(
                     job_dir=temp_dir,
                     left_image_path=local_left,
                     right_image_path=local_right,
                     calibration=calibration_model,
                     on_step_change=on_step_change,
+                    options=options,
                 )
             except LeaseRevokedException:
                 raise
@@ -478,7 +563,7 @@ def execute_worker_pipeline(
             # 5. Handle pipeline outcome
             if result.success:
                 # Upload all generated artifacts
-                skip_files = {left_name, right_name, calib_name}
+                skip_files = {left_name, right_name, calib_name, "options.json"}
                 for f in sorted(temp_dir.iterdir()):
                     if f.is_file() and f.name not in skip_files:
                         if abort_event.is_set():
@@ -676,12 +761,14 @@ def run_inspection_task(self, inspection_id: str, lease_token: int = 1):
                         pass
 
                 # 3. Execute Stages 0-3
+                options = _fetch_options(client, inspection_id, manifest, temp_dir)
                 stage_res = run_pipeline_stages_0_to_3(
                     job_dir=temp_dir,
                     left_image_path=local_left,
                     right_image_path=local_right,
                     calibration=calibration_model,
                     on_step_change=on_step_change,
+                    options=options,
                 )
 
                 if not stage_res.success:
@@ -707,6 +794,7 @@ def run_inspection_task(self, inspection_id: str, lease_token: int = 1):
                     "deviation_map.npy",
                     "deviation_heatmap.png",
                     "deviations.json",
+                    "stage_meta.json",
                 ]
                 for art_name in artifacts_to_upload:
                     art_file = temp_dir / art_name
@@ -718,6 +806,21 @@ def run_inspection_task(self, inspection_id: str, lease_token: int = 1):
                                 files={"file": (art_name, af, "application/octet-stream")},
                             )
                             _check_http_response(up_resp, inspection_id, lease_token)
+
+                # 4b. No crack classification requested (or possible): finish here, skip the tile fan-out.
+                # Without this check a node lacking PyTorch would enqueue tile tasks that all raise,
+                # leaving the job stuck in FANOUT_RUNNING.
+                if not options.run_damage:
+                    return _complete_without_classifier(
+                        client, headers, inspection_id, worker_name, stage_res, options, temp_dir,
+                        stage_res.start_time,
+                    )
+                clf_ok, clf_reason = classifier_availability()
+                if not clf_ok:
+                    return _complete_without_classifier(
+                        client, headers, inspection_id, worker_name, stage_res, options, temp_dir,
+                        stage_res.start_time, classifier_status="unavailable", classifier_error=clf_reason,
+                    )
 
                 # 5. Generate deterministic tile definitions and batch partitions
                 rect_shape = stage_res.rectified_left.shape if stage_res.rectified_left is not None else left_img.shape
@@ -1054,6 +1157,12 @@ def finalize_inspection_task(
             m_resp.raise_for_status()
             manifest = m_resp.json()
 
+            # The coordinator uploads stage_meta.json with the MEASURED point/triangle counts and
+            # mesh status. (The master's job state does not hold them yet, which used to make
+            # the finalizer report 0 points and an always-"completed" mesh.)
+            meta_resp = client.get(f"{master_url}/api/inspections/{inspection_id}/artifacts/stage_meta.json")
+            stage_meta = meta_resp.json() if meta_resp.status_code == 200 else {}
+
         if abort_event.is_set():
             return False
 
@@ -1129,10 +1238,10 @@ def finalize_inspection_task(
 
         # 8. Complete inspection
         complete_payload = {
-            "point_count": manifest.get("point_count") or 0,
-            "mesh_status": manifest.get("mesh_status") or "completed",
-            "mesh_error": manifest.get("mesh_error"),
-            "triangle_count": manifest.get("triangle_count"),
+            "point_count": stage_meta.get("point_count") or manifest.get("point_count") or 0,
+            "mesh_status": stage_meta.get("mesh_status") or manifest.get("mesh_status") or "unavailable",
+            "mesh_error": stage_meta.get("mesh_error") or manifest.get("mesh_error"),
+            "triangle_count": stage_meta.get("triangle_count") or manifest.get("triangle_count"),
             "deviation_summary": deviation_summary,
             "findings": [f.model_dump() for f in damage_result.findings],
             "classifier_status": damage_result.classifier_status,

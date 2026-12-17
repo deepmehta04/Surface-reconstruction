@@ -1,0 +1,225 @@
+{
+ "id": "DEMO-SAMPLE",
+ "name": "Concrete wall (synthetic sample)",
+ "surface_type": "Planar wall",
+ "status": "completed",
+ "current_step_index": 5,
+ "steps": [
+  {
+   "id": "prepare",
+   "label": "Preparing images",
+   "description": "Verifying stereo pair dimensions and aligning camera perspectives.",
+   "status": "completed",
+   "worker": "vm",
+   "duration_sec": 0.128
+  },
+  {
+   "id": "depth",
+   "label": "Reconstructing depth",
+   "description": "Calculating spatial displacement between left and right views.",
+   "status": "completed",
+   "worker": "vm",
+   "duration_sec": 0.192
+  },
+  {
+   "id": "surface",
+   "label": "Building the 3D surface",
+   "description": "Generating calibrated 3D geometric surface coordinates.",
+   "status": "completed",
+   "worker": "vm",
+   "duration_sec": 0.756
+  },
+  {
+   "id": "deviations",
+   "label": "Analysing surface deviations",
+   "description": "Measuring out-of-plane geometric deviations against reference plane.",
+   "status": "completed",
+   "worker": "vm",
+   "duration_sec": 0.421
+  },
+  {
+   "id": "damage",
+   "label": "Identifying potential damage",
+   "description": "Correlating visual surface patterns with measured geometric anomalies.",
+   "status": "skipped",
+   "worker": "vm",
+   "duration_sec": null
+  },
+  {
+   "id": "results",
+   "label": "Preparing results",
+   "description": "Compiling findings, 3D model, and inspection report.",
+   "status": "completed",
+   "worker": "vm",
+   "duration_sec": 0.001
+  }
+ ],
+ "created_at": "2026-12-15T11:29:57.488356+00:00",
+ "reconstruction_method": "Automatic surface reconstruction",
+ "left_image": {
+  "name": "stereo_left.png",
+  "url": "/samples/stereo_left.png",
+  "dimensions": null,
+  "size_bytes": 1686066
+ },
+ "right_image": {
+  "name": "stereo_right.png",
+  "url": "/samples/stereo_right.png",
+  "dimensions": null,
+  "size_bytes": 1697920
+ },
+ "calibration": {
+  "file_name": "camera_calibration_sample.json",
+  "mode": "rectified",
+  "baseline_distance_mm": 120.5,
+  "focal_length_px": 900.0,
+  "image_resolution": "1280 \u00d7 720 px",
+  "doffs_px": null,
+  "source_format": "native",
+  "status": "valid",
+  "notes": "Rectified stereo calibration parameters verified (baseline distance and focal length)."
+ },
+ "processing_duration_sec": 1.53,
+ "point_cloud_url": "/samples/demo/pointcloud.ply",
+ "point_count": 301953,
+ "mesh_url": "/samples/demo/mesh.ply",
+ "triangle_count": 150024,
+ "mesh_status": "completed",
+ "mesh_error": null,
+ "deviation_summary": {
+  "rmse_mm": 7.22,
+  "max_depression_mm": 41.91,
+  "max_bulge_mm": 20.07,
+  "sigma_mm": 7.54,
+  "threshold_mm": 22.61,
+  "inlier_fraction": 0.9999,
+  "region_count": 0,
+  "plane_normal": [
+   0.0269,
+   -0.0063,
+   0.9996
+  ],
+  "plane_offset_mm": -1599.94,
+  "valid_pixel_fraction": 0.8388
+ },
+ "deviation_heatmap_url": "/samples/demo/deviation_heatmap.png",
+ "classifier_status": "skipped",
+ "classifier_error": null,
+ "findings": [],
+ "analysis_profile": "surface",
+ "matcher": "sgbm",
+ "mesh_method": "grid",
+ "mesh_params": {
+  "method": "grid",
+  "depth": 8,
+  "density_trim_percent": 5.0,
+  "k_neighbors": 30,
+  "max_points": 300000,
+  "max_depth_jump": 0.03
+ },
+ "options": {
+  "matcher": "sgbm",
+  "profile": "surface",
+  "max_image_side": 800,
+  "max_disparity": null,
+  "raft_iterations": 32,
+  "mesh": {
+   "method": "grid",
+   "depth": 8,
+   "density_trim_percent": 5.0,
+   "k_neighbors": 30,
+   "max_points": 300000,
+   "max_depth_jump": 0.03
+  }
+ },
+ "run_meta": {
+  "units": "mm",
+  "matcher": "sgbm",
+  "matcher_info": {
+   "num_disparities": 128,
+   "matcher": "sgbm"
+  },
+  "analysis_profile": "surface",
+  "point_count": 301953,
+  "triangle_count": 150024,
+  "mesh_status": "completed",
+  "mesh_error": null,
+  "mesh_method": "grid",
+  "mesh_params": {
+   "method": "grid",
+   "depth": 8,
+   "density_trim_percent": 5.0,
+   "k_neighbors": 30,
+   "max_points": 300000,
+   "max_depth_jump": 0.03
+  },
+  "mesh_stats": {
+   "num_vertices": 75575,
+   "num_triangles": 150024,
+   "grid_step": 2,
+   "processing_time_sec": 0.05
+  },
+  "original_size_px": [
+   1280,
+   720
+  ],
+  "working_size_px": [
+   800,
+   450
+  ],
+  "image_scale": 0.625,
+  "baseline_mm": 120.5,
+  "focal_length_px": 562.5,
+  "intrinsics": {
+   "fx": 562.5,
+   "fy": 562.5,
+   "cx": 400.0,
+   "cy": 225.0,
+   "baseline_mm": 120.5
+  },
+  "doffs_px": 0.0,
+  "depth_mm": {
+   "min": 1571.7,
+   "median": 1609.1,
+   "max": 1625.9
+  },
+  "bounds_mm": {
+   "min": [
+    -786.22998046875,
+    -645.5499877929688,
+    -1625.93994140625
+   ],
+   "max": [
+    1144.75,
+    647.4600219726562,
+    -1571.739990234375
+   ],
+   "size": [
+    1930.97998046875,
+    1293.010009765625,
+    54.20000076293945
+   ]
+  },
+  "stage_seconds": {
+   "prepare": 0.125,
+   "depth": 0.191,
+   "surface": 0.755,
+   "deviations": 0.42
+  }
+ },
+ "rectified_left_url": "/samples/demo/rectified_left.png",
+ "rectified_right_url": null,
+ "disparity_url": "/samples/demo/disparity_vis.png",
+ "mesh_revision": 0,
+ "failure_message": null,
+ "is_demo_mode": true,
+ "lease_token": 1,
+ "assigned_worker": null,
+ "last_heartbeat_at": 1797334199.0274396,
+ "recovery_pending": false,
+ "fanout_status": null,
+ "fanout_run_id": null,
+ "delegation_token": null,
+ "finalizer_worker": null,
+ "finalizer_generation": null
+}

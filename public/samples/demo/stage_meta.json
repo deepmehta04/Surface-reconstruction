@@ -1,0 +1,75 @@
+{
+  "units": "mm",
+  "matcher": "sgbm",
+  "matcher_info": {
+    "num_disparities": 128,
+    "matcher": "sgbm"
+  },
+  "analysis_profile": "surface",
+  "point_count": 301953,
+  "triangle_count": 150024,
+  "mesh_status": "completed",
+  "mesh_error": null,
+  "mesh_method": "grid",
+  "mesh_params": {
+    "method": "grid",
+    "depth": 8,
+    "density_trim_percent": 5.0,
+    "k_neighbors": 30,
+    "max_points": 300000,
+    "max_depth_jump": 0.03
+  },
+  "mesh_stats": {
+    "num_vertices": 75575,
+    "num_triangles": 150024,
+    "grid_step": 2,
+    "processing_time_sec": 0.05
+  },
+  "original_size_px": [
+    1280,
+    720
+  ],
+  "working_size_px": [
+    800,
+    450
+  ],
+  "image_scale": 0.625,
+  "baseline_mm": 120.5,
+  "focal_length_px": 562.5,
+  "intrinsics": {
+    "fx": 562.5,
+    "fy": 562.5,
+    "cx": 400.0,
+    "cy": 225.0,
+    "baseline_mm": 120.5
+  },
+  "doffs_px": 0.0,
+  "depth_mm": {
+    "min": 1571.7,
+    "median": 1609.1,
+    "max": 1625.9
+  },
+  "bounds_mm": {
+    "min": [
+      -786.22998046875,
+      -645.5499877929688,
+      -1625.93994140625
+    ],
+    "max": [
+      1144.75,
+      647.4600219726562,
+      -1571.739990234375
+    ],
+    "size": [
+      1930.97998046875,
+      1293.010009765625,
+      54.20000076293945
+    ]
+  },
+  "stage_seconds": {
+    "prepare": 0.125,
+    "depth": 0.191,
+    "surface": 0.755,
+    "deviations": 0.42
+  }
+}

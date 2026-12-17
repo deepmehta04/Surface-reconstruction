@@ -1,625 +1,295 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Upload, Check, AlertCircle, FileCode, Sliders, ChevronDown, ChevronUp, Server, PlayCircle } from 'lucide-react';
-import { Button } from '../components/common/Button';
-import { createInspection, getExecutionMode, getBackendBaseUrl } from '../services/api';
-import type { ExecutionMode } from '../types/inspection';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { AlertTriangle, ExternalLink, FileJson, ImagePlus, Loader2, Sparkles } from 'lucide-react';
+import { createInspection, fetchCapabilities, getExecutionMode, isBackendConfigured } from '../services/api';
+import type { AnalysisProfile, Capabilities, MatcherId, MeshMethod } from '../types/inspection';
 
-interface ImageFileState {
-  file: File;
-  previewUrl: string;
-  name: string;
-  sizeBytes: number;
-  width: number;
-  height: number;
-  dimensions?: string;
+/* ------------------------------------------------------------------ calibration preview */
+interface CalPreview { ok: boolean; summary: string; warning?: string }
+
+/** Quick, forgiving client-side read so mistakes show up BEFORE upload. The server is authoritative. */
+function previewCalibration(text: string): CalPreview {
+  if (text.replace(/\s/g, '').includes('cam0=')) {
+    const get = (k: string) => text.match(new RegExp(`^${k}\\s*=\\s*([\\d.eE+-]+)`, 'm'))?.[1];
+    return { ok: true, summary: `Middlebury calib.txt · baseline ${get('baseline') ?? '?'} mm · doffs ${get('doffs') ?? '0'} px` };
+  }
+  let j: any;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    return { ok: false, summary: 'This file is not valid JSON.' };
+  }
+  const unit = j.units as string | undefined;
+  if (j.K_left && (j.baseline !== undefined || j.R_left_to_right)) {
+    const b = j.baseline ?? (j.T_left_to_right ? Math.abs(j.T_left_to_right[0]) : undefined);
+    const warn = !unit && typeof b === 'number' && b < 2 ? 'Baseline looks like metres but no "units" is given; the server will reject it.' : undefined;
+    return { ok: !warn, summary: `K-matrix ${j.R_left_to_right ? 'raw rig' : 'rectified'} · baseline ${b ?? '?'} ${unit ?? 'mm'} · f ${j.K_left[0][0]} px${j.doffs ? ` · doffs ${j.doffs}` : ''}`, warning: warn };
+  }
+  const b = j.baseline_distance_mm ?? j.baseline_mm ?? j.baseline;
+  const f = j.focal_length_px ?? j.focal_length ?? j.fx;
+  if (b !== undefined && f !== undefined) return { ok: true, summary: `Rectified · baseline ${b} ${unit ?? 'mm'} · f ${f} px` };
+  if (j.K1 && j.K2) return { ok: true, summary: 'Full stereo rig (K1, K2, D, R, T)' };
+  return { ok: false, summary: 'No baseline/focal length or K matrices found.' };
 }
 
-interface ParsedCalibrationState {
-  file: File;
-  name: string;
-  baselineDistanceMm?: number;
-  focalLengthPx?: number;
-  imageWidth?: number;
-  imageHeight?: number;
-  status: 'valid' | 'partial' | 'invalid';
-  notes: string;
+/** Object URL for a File, revoked when the file changes or the page unmounts. */
+function useObjectUrl(file: File | null): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!file) return setUrl(null);
+    const u = URL.createObjectURL(file);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+  return url;
 }
 
+/* ------------------------------------------------------------------ pieces */
+const Drop: React.FC<{
+  label: string; tone: 'red' | 'cyan'; file: File | null; preview?: string | null; accept: string; onFile: (f: File | null) => void;
+}> = ({ label, tone, file, preview, accept, onFile }) => {
+  const ref = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const ring = tone === 'red' ? 'border-red/60 bg-red-soft/40' : 'border-cyan/60 bg-cyan-soft/50';
+  return (
+    <div
+      onClick={() => ref.current?.click()}
+      onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { e.preventDefault(); setOver(false); onFile(e.dataTransfer.files[0] ?? null); }}
+      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && ref.current?.click()}
+      role="button" tabIndex={0}
+      aria-label={`${label}: choose or drop a file`}
+      className={`relative rounded-xl border-2 border-dashed cursor-pointer aspect-[4/3] overflow-hidden flex items-center justify-center text-center transition-colors ${file ? ring : over ? 'border-ink bg-panel' : 'border-line-strong bg-panel hover:border-ink/50'}`}
+    >
+      <input ref={ref} type="file" accept={accept} className="hidden" onChange={(e) => onFile(e.target.files?.[0] ?? null)} />
+      {preview ? <img src={preview} alt={label} className="absolute inset-0 w-full h-full object-cover" /> : (
+        <div className="p-4 text-muted">
+          <ImagePlus className="w-6 h-6 mx-auto mb-2" />
+          <p className="text-sm font-medium text-ink">{label}</p>
+          <p className="text-xs">Drop or click · PNG / JPG</p>
+        </div>
+      )}
+      {file && <span className="absolute bottom-0 inset-x-0 text-[11px] px-2 py-1 bg-ink/75 text-white truncate">{label} · {file.name}</span>}
+    </div>
+  );
+};
+
+const Choice: React.FC<{ selected: boolean; disabled?: boolean; onClick: () => void; title: string; text: string; note?: string | null }> = ({ selected, disabled, onClick, title, text, note }) => (
+  <button
+    type="button" disabled={disabled} onClick={onClick} aria-pressed={selected}
+    className={`text-left rounded-xl border p-3.5 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-55 ${selected ? 'border-cyan bg-cyan-soft ring-1 ring-cyan' : 'border-line bg-panel hover:border-ink/40'}`}
+  >
+    <span className="block text-sm font-semibold">{title}</span>
+    <span className="block text-xs text-muted mt-0.5">{text}</span>
+    {note && <span className="block text-[11px] text-red-strong mt-1.5">{note}</span>}
+  </button>
+);
+
+const QUALITY = [
+  { id: 960, label: 'Fast', hint: '960 px' },
+  { id: 1280, label: 'Balanced', hint: '1280 px' },
+  { id: 1920, label: 'Detailed', hint: '1920 px' },
+  { id: 0, label: 'Original', hint: 'full size' },
+];
+
+const SOURCES = [
+  { name: 'Middlebury Stereo 2014', url: 'https://vision.middlebury.edu/stereo/data/scenes2014/', note: 'Rectified, metric, calib.txt (accepted as-is)' },
+  { name: 'ETH3D low-res stereo', url: 'https://www.eth3d.net/datasets#low-res-two-view-training-data', note: 'Indoor/outdoor, ground-truth depth' },
+  { name: 'KITTI Stereo 2015', url: 'https://www.cvlibs.net/datasets/kitti/eval_scene_flow.php?benchmark=stereo', note: 'Driving scenes, ~0.54 m baseline' },
+];
+
+/* ------------------------------------------------------------------ page */
 export const NewInspectionPage: React.FC = () => {
-  const navigate = useNavigate();
+  const nav = useNavigate();
+  const live = getExecutionMode() === 'backend';
+  const [caps, setCaps] = useState<Capabilities | null>(null);
+  const [capsErr, setCapsErr] = useState<string | null>(null);
 
-  // Execution Mode
-  const [mode, setMode] = useState<ExecutionMode>(getExecutionMode());
-  const backendBaseUrl = getBackendBaseUrl();
+  const [name, setName] = useState('');
+  const [subject, setSubject] = useState('');
+  const [left, setLeft] = useState<File | null>(null);
+  const [right, setRight] = useState<File | null>(null);
+  const [cal, setCal] = useState<File | null>(null);
+  const [calInfo, setCalInfo] = useState<CalPreview | null>(null);
+  const [profile, setProfile] = useState<AnalysisProfile>('reconstruction');
+  const [matcher, setMatcher] = useState<MatcherId>('sgbm');
+  const [side, setSide] = useState(1280);
+  const [method, setMethod] = useState<MeshMethod>('poisson');
+  const [depth, setDepth] = useState(8);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    const handleModeChange = (e: Event) => {
-      const customEvent = e as CustomEvent<ExecutionMode>;
-      if (customEvent.detail) setMode(customEvent.detail);
-      else setMode(getExecutionMode());
-    };
-    window.addEventListener('surface-mode-changed', handleModeChange);
-    return () => window.removeEventListener('surface-mode-changed', handleModeChange);
-  }, []);
+    if (!live || !isBackendConfigured()) return;
+    fetchCapabilities().then(setCaps).catch((e) => setCapsErr(e.message));
+  }, [live]);
 
-  // Form Inputs
-  const [inspectionName, setInspectionName] = useState('');
-  const [surfaceType, setSurfaceType] = useState('Vertical concrete surface');
-  const [reconstructionMethod, setReconstructionMethod] = useState('Automatic surface reconstruction');
+  const leftUrl = useObjectUrl(left);
+  const rightUrl = useObjectUrl(right);
 
-  // Files
-  const [leftImage, setLeftImage] = useState<ImageFileState | null>(null);
-  const [rightImage, setRightImage] = useState<ImageFileState | null>(null);
-  const [calibration, setCalibration] = useState<ParsedCalibrationState | null>(null);
+  useEffect(() => {
+    if (!cal) return setCalInfo(null);
+    cal.text().then((t) => setCalInfo(previewCalibration(t)));
+  }, [cal]);
 
-  // UI States
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-
-  // Hidden File Inputs
-  const leftInputRef = useRef<HTMLInputElement>(null);
-  const rightInputRef = useRef<HTMLInputElement>(null);
-  const calibInputRef = useRef<HTMLInputElement>(null);
-
-  // Helper to read and extract image dimensions
-  const processImageFile = (file: File, side: 'left' | 'right') => {
-    if (!file.type.startsWith('image/')) {
-      setFormError(`The selected file for the ${side} view is not a supported image format.`);
-      return;
-    }
-
-    const previewUrl = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const state: ImageFileState = {
-        file,
-        previewUrl,
-        name: file.name,
-        sizeBytes: file.size,
-        width: img.naturalWidth,
-        height: img.naturalHeight,
-        dimensions: `${img.naturalWidth} × ${img.naturalHeight} px`,
-      };
-      if (side === 'left') setLeftImage(state);
-      else setRightImage(state);
-      setFormError(null);
-    };
-    img.src = previewUrl;
-  };
-
-  // Helper to parse camera calibration JSON
-  const processCalibrationFile = async (file: File) => {
+  const useSample = async () => {
+    setErr(null);
     try {
-      const text = await file.text();
-      const json = JSON.parse(text);
-
-      let baseline: number | undefined;
-      let focal: number | undefined;
-      let width: number | undefined;
-      let height: number | undefined;
-
-      // Check common parameter keys
-      if (typeof json.baseline_distance_mm === 'number') baseline = json.baseline_distance_mm;
-      else if (typeof json.baseline === 'number') baseline = json.baseline;
-
-      if (typeof json.focal_length_px === 'number') focal = json.focal_length_px;
-      else if (typeof json.focal_length === 'number') focal = json.focal_length;
-      else if (Array.isArray(json.camera_matrix) && json.camera_matrix[0]?.[0]) focal = json.camera_matrix[0][0];
-
-      if (typeof json.image_width === 'number') width = json.image_width;
-      if (typeof json.image_height === 'number') height = json.image_height;
-
-      let status: 'valid' | 'partial' | 'invalid' = 'valid';
-      let notes = 'Calibrated baseline and optical parameters successfully parsed.';
-
-      if (baseline === undefined && focal === undefined) {
-        status = 'partial';
-        notes = 'File loaded, but standard baseline distance or focal length keys were not found. Default geometry scale will be approximated.';
-      } else if (baseline === undefined) {
-        status = 'partial';
-        notes = 'Focal length detected, but stereo baseline distance was not found. Measurements will be displayed in relative units.';
-      }
-
-      setCalibration({
-        file,
-        name: file.name,
-        baselineDistanceMm: baseline,
-        focalLengthPx: focal,
-        imageWidth: width,
-        imageHeight: height,
-        status,
-        notes,
-      });
-      setFormError(null);
+      const get = async (p: string, n: string, t: string) => new File([await (await fetch(p)).blob()], n, { type: t });
+      setLeft(await get('/samples/stereo_left.png', 'stereo_left.png', 'image/png'));
+      setRight(await get('/samples/stereo_right.png', 'stereo_right.png', 'image/png'));
+      setCal(await get('/samples/camera_calibration_sample.json', 'camera_calibration_sample.json', 'application/json'));
+      if (!name) setName('Sample: concrete wall');
     } catch {
-      setCalibration({
-        file,
-        name: file.name,
-        status: 'invalid',
-        notes: 'Unable to parse file. Please ensure it is a valid JSON document containing camera calibration parameters.',
-      });
+      setErr('Could not load the bundled sample.');
     }
   };
 
-  // Quick preset to test with genuine sample stereo files
-  const loadSampleData = async () => {
-    try {
-      // Fetch sample calibration
-      const resCalib = await fetch('/samples/camera_calibration_sample.json');
-      const calibBlob = await resCalib.blob();
-      const calibFile = new File([calibBlob], 'camera_calibration_sample.json', { type: 'application/json' });
-      await processCalibrationFile(calibFile);
+  const raftOk = caps ? caps.matchers.raft?.available : false;
+  const canRun = live && left && right && !busy && (!calInfo || calInfo.ok);
 
-      // Fetch genuine left stereo image
-      const resLeft = await fetch('/samples/stereo_left.png');
-      const blobLeft = await resLeft.blob();
-      const fileLeft = new File([blobLeft], 'stereo_left.png', { type: 'image/png' });
-      processImageFile(fileLeft, 'left');
-
-      // Fetch genuine right stereo image
-      const resRight = await fetch('/samples/stereo_right.png');
-      const blobRight = await resRight.blob();
-      const fileRight = new File([blobRight], 'stereo_right.png', { type: 'image/png' });
-      processImageFile(fileRight, 'right');
-
-      setInspectionName('Concrete Retaining Wall — Viaduct Pier');
-    } catch (e) {
-      console.warn('Sample load failed:', e);
-    }
-  };
-
-  const formatFileSize = (bytes: number) => {
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!leftImage || !rightImage) {
-      setFormError('Both the left and right stereo images are required to reconstruct a surface.');
-      return;
-    }
-
-    if (leftImage.width !== rightImage.width || leftImage.height !== rightImage.height) {
-      setFormError(
-        `Image dimension mismatch: Left is ${leftImage.width}×${leftImage.height} px, but Right is ${rightImage.width}×${rightImage.height} px. Stereo pairs must share identical resolution.`
-      );
-      return;
-    }
-
-    setIsSubmitting(true);
-    setFormError(null);
-
+    setBusy(true);
+    setErr(null);
     try {
-      const created = await createInspection(
-        {
-          name: inspectionName || 'Inspection of concrete surface',
-          surfaceType,
-          reconstructionMethod,
-          leftImageFile: leftImage.file,
-          rightImageFile: rightImage.file,
-          calibrationFile: calibration?.file || null,
+      const i = await createInspection({
+        name, subject, leftImageFile: left, rightImageFile: right, calibrationFile: cal,
+        options: {
+          matcher, profile, max_image_side: side || null, max_disparity: null,
+          mesh: { method, depth, density_trim_percent: 5 },
         },
-        calibration
-          ? {
-              baselineDistanceMm: calibration.baselineDistanceMm,
-              focalLengthPx: calibration.focalLengthPx,
-              notes: calibration.notes,
-            }
-          : undefined
-      );
-
-      // Navigate smoothly to the inspection progress page
-      navigate(`/inspections/${created.id}/progress`);
-    } catch (err: any) {
-      setFormError(err.message || 'Unable to start inspection. Please check your inputs and try again.');
-      setIsSubmitting(false);
+      });
+      nav(`/inspections/${i.id}/progress`);
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : String(e2));
+      setBusy(false);
     }
   };
-
-  const dimensionMismatch =
-    leftImage && rightImage && (leftImage.width !== rightImage.width || leftImage.height !== rightImage.height);
 
   return (
-    <div className="max-w-3xl mx-auto space-y-8">
-      {/* Header */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-semibold text-[#343832] tracking-tight">
-            New surface inspection
-          </h1>
-          <button
-            type="button"
-            onClick={loadSampleData}
-            className="text-xs font-medium text-[#777D73] hover:text-[#343832] underline underline-offset-4 cursor-pointer"
-            title="Populates form with synthetic sample stereo files for interface testing"
-          >
-            Load sample stereo pair (for testing)
-          </button>
-        </div>
-        <p className="text-xs text-[#777D73]">
-          Provide calibrated stereo photographs to reconstruct physical coordinates, surface depth, and detect structural anomalies.
-        </p>
-      </div>
+    <form onSubmit={submit} className="space-y-8">
+      <header className="max-w-2xl">
+        <h1 className="text-3xl font-bold tracking-tight">New reconstruction</h1>
+        <p className="text-muted mt-2">Give it a calibrated, left/right pair of photographs. You get a metric point cloud and mesh back, in millimetres.</p>
+      </header>
 
-      {/* Mode Callout */}
-      {mode === 'backend' ? (
-        <div className="p-3.5 rounded-xl bg-[#E7EDE4] border border-[#D5E0D1] text-xs text-[#3F513D] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Server className="w-4 h-4 text-[#3F513D] flex-shrink-0" />
-            <span>
-              Real processing mode active: Images will be posted directly to <code className="font-mono bg-white/60 px-1 py-0.5 rounded">POST {backendBaseUrl ? `${backendBaseUrl}/api/inspections` : '/api/inspections'}</code>.
-            </span>
-          </div>
-          <span className="font-mono text-[10px] text-[#3F513D] bg-white/70 px-2 py-0.5 rounded self-start sm:self-auto border border-[#D5E0D1]">
-            FastAPI Pipeline
-          </span>
+      {!live && (
+        <div className="rounded-xl border border-amber/50 bg-amber-soft p-4 text-sm flex gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber shrink-0" />
+          <p>You are viewing the read-only sample. Switch to <b>Live backend</b> in the top-right settings and enter your server URL to reconstruct your own images. <Link to="/inspections/DEMO-SAMPLE" className="text-cyan-strong font-medium underline">Open the sample result</Link></p>
         </div>
-      ) : (
-        <div className="p-3.5 rounded-xl bg-[#F0EFE8] border border-[#E8E5DC] text-xs text-[#777D73] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <PlayCircle className="w-4 h-4 text-[#9BA297] flex-shrink-0" />
-            <span>
-              Demonstration mode active: Inspection will be stored in local session with simulated pipeline progression.
-            </span>
-          </div>
-          <span className="font-mono text-[10px] text-[#777D73] bg-[#E8E5DC] px-2 py-0.5 rounded self-start sm:self-auto">
-            Offline Demo
-          </span>
+      )}
+      {live && capsErr && (
+        <div className="rounded-xl border border-red/40 bg-red-soft p-4 text-sm flex gap-3">
+          <AlertTriangle className="w-5 h-5 text-red-strong shrink-0" />
+          <p>Cannot reach the server ({capsErr}). Free hosts sleep when idle; open the connection settings, press <b>Test</b> and wait up to a minute.</p>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-6">
-        {/* Inspection Details */}
-        <div className="bg-white p-6 rounded-xl border border-[#E8E5DC] shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
-          <h2 className="text-xs font-semibold text-[#343832] uppercase tracking-wider">
-            General information
-          </h2>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label htmlFor="name-input" className="block text-xs font-medium text-[#343832]">
-                Inspection name (optional)
-              </label>
-              <input
-                id="name-input"
-                type="text"
-                placeholder="e.g. Concrete retaining wall — West face"
-                value={inspectionName}
-                onChange={(e) => setInspectionName(e.target.value)}
-                className="w-full px-3.5 py-2 text-xs bg-[#F8F7F2] border border-[#E8E5DC] rounded-lg text-[#343832] placeholder-[#9BA297] focus:outline-none focus:ring-1 focus:ring-[#9BAE98] focus:bg-white transition-colors"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="surface-select" className="block text-xs font-medium text-[#343832]">
-                Surface type
-              </label>
-              <select
-                id="surface-select"
-                value={surfaceType}
-                onChange={(e) => setSurfaceType(e.target.value)}
-                className="w-full px-3.5 py-2 text-xs bg-[#F8F7F2] border border-[#E8E5DC] rounded-lg text-[#343832] focus:outline-none focus:ring-1 focus:ring-[#9BAE98] focus:bg-white transition-colors"
-              >
-                <option value="Vertical concrete surface">Vertical concrete wall</option>
-                <option value="Bridge pier foundation">Bridge pier foundation</option>
-                <option value="Curved tunnel lining">Curved tunnel lining</option>
-                <option value="Horizontal concrete slab">Horizontal pavement slab</option>
-                <option value="Masonry / Stone wall">Masonry / Stone surface</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* Stereo Image Upload Grid */}
-        <div className="space-y-2">
+      <div className="grid lg:grid-cols-[1.1fr_1fr] gap-8">
+        {/* inputs */}
+        <section className="space-y-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold text-[#343832] uppercase tracking-wider">
-              Stereo photographs
-            </h2>
-            <span className="text-[11px] text-[#777D73]">Required • Supported: JPG, PNG, TIFF, WebP</span>
+            <h2 className="font-semibold">1 · Images and calibration</h2>
+            <button type="button" onClick={useSample} className="inline-flex items-center gap-1.5 text-sm font-medium text-cyan-strong hover:underline cursor-pointer"><Sparkles className="w-4 h-4" /> Use bundled sample</button>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Left Image Card */}
-            <div className="bg-white p-5 rounded-xl border border-[#E8E5DC] shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[#343832]">Left camera view</span>
-                {leftImage && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-[#3F513D] font-mono">
-                    <Check className="w-3 h-3 text-[#5B7358]" /> Ready
-                  </span>
-                )}
-              </div>
-
-              {leftImage ? (
-                <div className="space-y-3">
-                  <div className="aspect-video w-full rounded-lg overflow-hidden bg-[#F0EFE8] border border-[#E8E5DC] relative group">
-                    <img
-                      src={leftImage.previewUrl}
-                      alt="Left view preview"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="space-y-1 text-xs">
-                    <div className="font-mono text-[#343832] truncate">{leftImage.name}</div>
-                    <div className="flex items-center gap-2 text-[#777D73] text-[11px]">
-                      <span>{leftImage.dimensions}</span>
-                      <span>•</span>
-                      <span>{formatFileSize(leftImage.sizeBytes)}</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => leftInputRef.current?.click()}
-                    className="w-full py-1.5 text-xs text-[#777D73] hover:text-[#343832] bg-[#F8F7F2] hover:bg-[#F0EFE8] border border-[#E8E5DC] rounded-lg transition-colors cursor-pointer"
-                  >
-                    Replace left image
-                  </button>
-                </div>
-              ) : (
-                <div
-                  onClick={() => leftInputRef.current?.click()}
-                  className="aspect-video w-full rounded-lg border border-dashed border-[#D5D1C5] hover:border-[#9BAE98] bg-[#F8F7F2]/60 hover:bg-[#F0EFE8]/60 flex flex-col items-center justify-center p-4 text-center cursor-pointer transition-all"
-                >
-                  <div className="w-8 h-8 rounded-full bg-[#E7EDE4] flex items-center justify-center text-[#5B7358] mb-2">
-                    <Upload className="w-4 h-4" />
-                  </div>
-                  <p className="text-xs font-medium text-[#343832]">Select left stereo photograph</p>
-                  <p className="text-[11px] text-[#777D73] mt-0.5">Click or drag file here</p>
-                </div>
-              )}
-
-              <input
-                ref={leftInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) processImageFile(file, 'left');
-                }}
-              />
-            </div>
-
-            {/* Right Image Card */}
-            <div className="bg-white p-5 rounded-xl border border-[#E8E5DC] shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[#343832]">Right camera view</span>
-                {rightImage && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-[#3F513D] font-mono">
-                    <Check className="w-3 h-3 text-[#5B7358]" /> Ready
-                  </span>
-                )}
-              </div>
-
-              {rightImage ? (
-                <div className="space-y-3">
-                  <div className="aspect-video w-full rounded-lg overflow-hidden bg-[#F0EFE8] border border-[#E8E5DC] relative group">
-                    <img
-                      src={rightImage.previewUrl}
-                      alt="Right view preview"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="space-y-1 text-xs">
-                    <div className="font-mono text-[#343832] truncate">{rightImage.name}</div>
-                    <div className="flex items-center gap-2 text-[#777D73] text-[11px]">
-                      <span>{rightImage.dimensions}</span>
-                      <span>•</span>
-                      <span>{formatFileSize(rightImage.sizeBytes)}</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => rightInputRef.current?.click()}
-                    className="w-full py-1.5 text-xs text-[#777D73] hover:text-[#343832] bg-[#F8F7F2] hover:bg-[#F0EFE8] border border-[#E8E5DC] rounded-lg transition-colors cursor-pointer"
-                  >
-                    Replace right image
-                  </button>
-                </div>
-              ) : (
-                <div
-                  onClick={() => rightInputRef.current?.click()}
-                  className="aspect-video w-full rounded-lg border border-dashed border-[#D5D1C5] hover:border-[#9BAE98] bg-[#F8F7F2]/60 hover:bg-[#F0EFE8]/60 flex flex-col items-center justify-center p-4 text-center cursor-pointer transition-all"
-                >
-                  <div className="w-8 h-8 rounded-full bg-[#E7EDE4] flex items-center justify-center text-[#5B7358] mb-2">
-                    <Upload className="w-4 h-4" />
-                  </div>
-                  <p className="text-xs font-medium text-[#343832]">Select right stereo photograph</p>
-                  <p className="text-[11px] text-[#777D73] mt-0.5">Click or drag file here</p>
-                </div>
-              )}
-
-              <input
-                ref={rightInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) processImageFile(file, 'right');
-                }}
-              />
-            </div>
+          <div className="grid grid-cols-2 gap-4">
+            <Drop label="Left image" tone="red" file={left} preview={leftUrl} accept="image/*" onFile={setLeft} />
+            <Drop label="Right image" tone="cyan" file={right} preview={rightUrl} accept="image/*" onFile={setRight} />
           </div>
-
-          {/* Dimension mismatch notification */}
-          {dimensionMismatch && (
-            <div className="p-3 rounded-lg bg-[#F9EFEA] border border-[#E8C9BD] text-xs text-[#8F543E] flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-              <div>
-                <strong>Resolution mismatch:</strong> Left image is {leftImage.width}×{leftImage.height} px, but Right image is {rightImage.width}×{rightImage.height} px.
-                Stereo rectification requires images with matching dimensions.
+          <div className="rounded-xl border border-line bg-panel p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium flex items-center gap-2"><FileJson className="w-4 h-4 text-muted" /> Calibration file</p>
+                <p className="text-xs text-muted mt-0.5">JSON (our format or K-matrix with units) or Middlebury <span className="num">calib.txt</span>.</p>
               </div>
+              <label className="shrink-0 px-3 py-1.5 rounded-lg border border-line text-xs font-medium cursor-pointer hover:bg-paper">
+                {cal ? 'Replace' : 'Choose file'}
+                <input type="file" accept=".json,.txt,application/json,text/plain" className="hidden" onChange={(e) => setCal(e.target.files?.[0] ?? null)} />
+              </label>
             </div>
-          )}
-        </div>
-
-        {/* Camera Calibration Input */}
-        <div className="bg-white p-6 rounded-xl border border-[#E8E5DC] shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-xs font-semibold text-[#343832] uppercase tracking-wider">
-                Camera calibration file
-              </h2>
-              <p className="text-xs text-[#777D73] mt-0.5">
-                JSON file containing stereo baseline distance and focal length to scale measurements into millimetres.
+            {calInfo && (
+              <p className={`mt-3 text-xs rounded-lg px-3 py-2 ${calInfo.ok ? 'bg-cyan-soft text-cyan-strong' : 'bg-red-soft text-red-strong'}`}>
+                <span className="num">{cal?.name}</span> — {calInfo.summary}{calInfo.warning && <><br />{calInfo.warning}</>}
               </p>
-            </div>
-            {calibration && (
-              <span
-                className={`text-[11px] font-medium px-2 py-0.5 rounded border ${
-                  calibration.status === 'valid'
-                    ? 'bg-[#E7EDE4] border-[#D5E0D1] text-[#3F513D]'
-                    : calibration.status === 'partial'
-                    ? 'bg-[#F0EFE8] border-[#E8E5DC] text-[#777D73]'
-                    : 'bg-[#F9EFEA] border-[#E8C9BD] text-[#8F543E]'
-                }`}
-              >
-                {calibration.status === 'valid' ? 'Calibrated' : calibration.status === 'partial' ? 'Partial' : 'Invalid format'}
-              </span>
             )}
+            {!cal && <p className="mt-3 text-xs text-muted">Without calibration the server cannot scale the model in millimetres and will reject the job.</p>}
+          </div>
+          <details className="rounded-xl border border-line bg-panel p-4 text-sm">
+            <summary className="cursor-pointer font-medium">Where can I get test stereo pairs?</summary>
+            <ul className="mt-3 space-y-2">
+              {SOURCES.map((s) => (
+                <li key={s.url}>
+                  <a href={s.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-cyan-strong font-medium hover:underline">{s.name} <ExternalLink className="w-3 h-3" /></a>
+                  <span className="block text-xs text-muted">{s.note}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted mt-3">Converters and a full guide are in <span className="num">docs/TEST_DATA.md</span>.</p>
+          </details>
+        </section>
+
+        {/* settings */}
+        <section className="space-y-6">
+          <h2 className="font-semibold">2 · What should it do?</h2>
+          <div className="grid gap-3">
+            {(caps?.analysisProfiles ?? [
+              { id: 'reconstruction', label: '3D reconstruction', description: 'Disparity, point cloud and mesh for any subject.', available: true },
+              { id: 'surface', label: 'Surface deviation', description: 'Measures bumps and dents against a fitted plane.', available: true },
+              { id: 'crack', label: 'Crack detection', description: 'Deviation plus a neural crack classifier.', available: true },
+            ] as Capabilities['analysisProfiles']).map((p) => (
+              <Choice key={p.id} selected={profile === p.id} disabled={!p.available} onClick={() => setProfile(p.id)} title={p.label} text={p.description} note={p.note} />
+            ))}
           </div>
 
-          {calibration ? (
-            <div className="p-4 rounded-lg bg-[#F8F7F2] border border-[#E8E5DC] space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs text-[#343832] font-medium">{calibration.name}</span>
-                <button
-                  type="button"
-                  onClick={() => calibInputRef.current?.click()}
-                  className="text-xs text-[#777D73] hover:text-[#343832] underline cursor-pointer"
-                >
-                  Change file
+          <div>
+            <h3 className="text-sm font-semibold mb-2">Stereo matcher</h3>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <Choice selected={matcher === 'sgbm'} onClick={() => setMatcher('sgbm')} title="OpenCV SGBM" text="Fast, CPU, works everywhere." />
+              <Choice selected={matcher === 'raft'} disabled={Boolean(caps) && !raftOk} onClick={() => setMatcher('raft')} title="RAFT-Stereo" text="Deep learning; better on fine detail." note={caps && !raftOk ? caps.matchers.raft?.unavailableReason : null} />
+            </div>
+          </div>
+
+          <div>
+            <h3 className="text-sm font-semibold mb-2">Working resolution</h3>
+            <div className="grid grid-cols-4 gap-2" role="group" aria-label="Working resolution">
+              {QUALITY.map((q) => (
+                <button type="button" key={q.id} onClick={() => setSide(q.id)} aria-pressed={side === q.id} className={`rounded-lg border py-2 text-center cursor-pointer ${side === q.id ? 'border-cyan bg-cyan-soft ring-1 ring-cyan' : 'border-line bg-panel hover:border-ink/40'}`}>
+                  <span className="block text-sm font-medium">{q.label}</span>
+                  <span className="block text-[11px] text-muted">{q.hint}</span>
                 </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs text-[#777D73]">
-                <div>
-                  Stereo baseline:{' '}
-                  <strong className="text-[#343832]">
-                    {calibration.baselineDistanceMm !== undefined ? `${calibration.baselineDistanceMm} mm` : 'Not specified'}
-                  </strong>
-                </div>
-                <div>
-                  Focal length:{' '}
-                  <strong className="text-[#343832]">
-                    {calibration.focalLengthPx !== undefined ? `${calibration.focalLengthPx} px` : 'Not specified'}
-                  </strong>
-                </div>
-              </div>
-
-              <p className="text-[11px] text-[#777D73] pt-1 border-t border-[#E8E5DC] leading-relaxed">
-                {calibration.notes}
-              </p>
+              ))}
             </div>
-          ) : (
-            <div
-              onClick={() => calibInputRef.current?.click()}
-              className="p-5 rounded-lg border border-dashed border-[#D5D1C5] hover:border-[#9BAE98] bg-[#F8F7F2]/60 hover:bg-[#F0EFE8]/60 flex items-center justify-between gap-4 cursor-pointer transition-all"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-full bg-[#E7EDE4] flex items-center justify-center text-[#5B7358]">
-                  <FileCode className="w-4 h-4" />
-                </div>
-                <div className="text-left">
-                  <p className="text-xs font-medium text-[#343832]">Select calibration JSON file</p>
-                  <p className="text-[11px] text-[#777D73]">Upload your camera matrix or rig parameters</p>
-                </div>
-              </div>
-              <span className="text-xs text-[#777D73] underline">Browse</span>
-            </div>
-          )}
-
-          <input
-            ref={calibInputRef}
-            type="file"
-            accept=".json,application/json"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) processCalibrationFile(file);
-            }}
-          />
-        </div>
-
-        {/* Collapsible Processing Settings */}
-        <div className="bg-white rounded-xl border border-[#E8E5DC] shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
-          <button
-            type="button"
-            onClick={() => setShowAdvanced(!showAdvanced)}
-            className="w-full px-6 py-3.5 flex items-center justify-between text-left text-xs font-medium text-[#777D73] hover:text-[#343832] transition-colors cursor-pointer"
-          >
-            <div className="flex items-center gap-2">
-              <Sliders className="w-3.5 h-3.5" />
-              <span>Processing settings</span>
-            </div>
-            {showAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          </button>
-
-          {showAdvanced && (
-            <div className="px-6 pb-5 pt-2 border-t border-[#E8E5DC] space-y-3 text-xs">
-              <div className="space-y-1.5">
-                <label htmlFor="method-select" className="block font-medium text-[#343832]">
-                  Reconstruction method
-                </label>
-                <select
-                  id="method-select"
-                  value={reconstructionMethod}
-                  onChange={(e) => setReconstructionMethod(e.target.value)}
-                  className="w-full px-3.5 py-2 text-xs bg-[#F8F7F2] border border-[#E8E5DC] rounded-lg text-[#343832] focus:outline-none focus:ring-1 focus:ring-[#9BAE98]"
-                >
-                  <option value="Automatic surface reconstruction">Automatic (Recommended for concrete and masonry)</option>
-                  <option value="Classical stereo reconstruction">Classical stereo matching (Block correlation)</option>
-                  <option value="Learned stereo reconstruction">Learned deep correlation (If supported by server)</option>
-                </select>
-                <p className="text-[11px] text-[#777D73] leading-relaxed">
-                  The automatic method selects optimal disparity parameters based on the image resolution and contrast.
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* General Form Error Callout */}
-        {formError && (
-          <div className="p-4 rounded-lg bg-[#F9EFEA] border border-[#E8C9BD] text-xs text-[#8F543E] flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-            <span>{formError}</span>
+            <p className="text-xs text-muted mt-2">Larger photos are shrunk to this longest side before matching (memory grows quickly with size). Real-world scale is preserved.</p>
           </div>
-        )}
 
-        {/* Form Actions */}
-        <div className="flex items-center justify-between pt-2">
-          <button
-            type="button"
-            onClick={() => navigate('/')}
-            className="text-xs text-[#777D73] hover:text-[#343832] cursor-pointer"
-          >
-            Cancel
-          </button>
+          <div>
+            <h3 className="text-sm font-semibold mb-2">Mesh</h3>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <Choice selected={method === 'poisson'} onClick={() => setMethod('poisson')} title="Poisson" text="Smooth, closed surface. Hides noise." />
+              <Choice selected={method === 'grid'} onClick={() => setMethod('grid')} title="Depth grid" text="Fast; keeps sharp edges and gaps." />
+            </div>
+            {method === 'poisson' && (
+              <label className="block text-xs mt-3">
+                <span className="flex justify-between"><span>Detail (octree depth)</span><span className="num">{depth}</span></span>
+                <input type="range" min={6} max={11} value={depth} onChange={(e) => setDepth(+e.target.value)} className="w-full" />
+              </label>
+            )}
+            <p className="text-xs text-muted mt-2">You can rebuild the mesh later without repeating stereo matching.</p>
+          </div>
+        </section>
+      </div>
 
-          <Button
-            type="submit"
-            variant="primary"
-            size="md"
-            isLoading={isSubmitting}
-            disabled={!leftImage || !rightImage || Boolean(dimensionMismatch)}
-          >
-            {isSubmitting
-              ? mode === 'backend'
-                ? 'Uploading to pipeline...'
-                : 'Starting demo...'
-              : mode === 'backend'
-              ? 'Start backend inspection'
-              : 'Start inspection (Demo)'}
-          </Button>
-        </div>
-      </form>
-    </div>
+      <div className="border-t border-line pt-6 grid sm:grid-cols-[1fr_1fr_auto] gap-4 items-end">
+        <label className="text-sm">Project name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Library wall, north face" className="mt-1 w-full rounded-lg border border-line px-3 py-2 bg-panel" /></label>
+        <label className="text-sm">Subject (optional)<input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="wall, statue, terrain…" className="mt-1 w-full rounded-lg border border-line px-3 py-2 bg-panel" /></label>
+        <button type="submit" disabled={!canRun} className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg bg-ink text-white font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer hover:bg-black">
+          {busy && <Loader2 className="w-4 h-4 animate-spin" />} {busy ? 'Uploading…' : 'Reconstruct'}
+        </button>
+      </div>
+      {err && <p role="alert" className="text-sm text-red-strong bg-red-soft rounded-lg px-4 py-3">{err}</p>}
+    </form>
   );
 };

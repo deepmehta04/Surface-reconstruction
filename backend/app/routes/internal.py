@@ -212,6 +212,7 @@ async def get_job_manifest(
         )
 
     calib_name = "calibration.json"
+    options_name = "options.json" if (job_dir / "options.json").is_file() else None
 
     return {
         "inspection_id": inspection_id,
@@ -220,6 +221,7 @@ async def get_job_manifest(
         "left_image": left_name,
         "right_image": right_name,
         "calibration": calib_name,
+        "options": options_name,
     }
 
 

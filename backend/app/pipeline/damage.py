@@ -22,8 +22,30 @@ from typing import Dict, Any, List, Optional, Tuple, Union
 
 import cv2
 import numpy as np
-import torch
-import torch.nn as nn
+
+# PyTorch is OPTIONAL. Crack detection needs it, but 3D reconstruction does not.
+# Importing lazily lets the API run on small free-tier hosts without ~1 GB of torch.
+try:  # pragma: no cover - depends on the environment
+    import torch
+    import torch.nn as nn
+except ImportError:  # pragma: no cover
+    torch = None  # type: ignore[assignment]
+    nn = None  # type: ignore[assignment]
+
+
+def classifier_availability(model_path=None):
+    """(available, reason) - cheap check that does NOT load the model."""
+    if torch is None:
+        return False, "PyTorch is not installed on this node."
+    path = resolve_model_path(model_path)
+    if not path or not Path(path).exists():
+        return False, f"Crack model checkpoint not found at {path}."
+    return True, None
+
+
+def torch_available() -> bool:
+    """True when PyTorch can be imported (needed only for crack classification)."""
+    return torch is not None
 
 from ..models.inspection import Finding, FindingType
 
@@ -75,7 +97,7 @@ class CrackClassifier:
         device: Optional[str] = None,
     ):
         self.model_path = resolve_model_path(model_path)
-        self.device = self._select_device(device)
+        self.device = self._select_device(device) if torch is not None else None
         self.model: Optional[nn.Module] = None
         self.status: str = "unavailable"
         self.error: Optional[str] = None
@@ -110,6 +132,11 @@ class CrackClassifier:
         return torch.device("cpu")
 
     def _load(self):
+        if torch is None:
+            self.status = "unavailable"
+            self.error = "PyTorch is not installed on this node; crack classification is disabled."
+            self.model = None
+            return
         if not self.model_path or not self.model_path.exists():
             self.status = "unavailable"
             self.error = f"Model checkpoint not found at '{self.model_path}'"

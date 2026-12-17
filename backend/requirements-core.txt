@@ -1,0 +1,13 @@
+# Everything needed for stereo -> point cloud -> mesh, the API, and distributed workers.
+# Deliberately WITHOUT PyTorch: the image stays small and fits free-tier hosts.
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.8.0
+numpy>=1.26.0,<2.3.0
+opencv-python-headless>=4.10.0
+python-multipart>=0.0.9
+httpx>=0.27.0
+open3d>=0.17.0
+scipy>=1.10.0
+celery>=5.3.0
+redis>=5.0.0

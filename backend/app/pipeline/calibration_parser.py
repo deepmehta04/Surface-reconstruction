@@ -11,6 +11,11 @@ Rejects incomplete or ambiguous calibration with detailed human-readable error m
 import json
 from typing import Dict, Any, Union, Tuple
 from pydantic import ValidationError
+from .calibration_formats import (
+    CalibrationFormatError,
+    normalize_calibration_dict,
+    parse_middlebury_text,
+)
 from ..models.calibration import (
     RectifiedStereoCalibration,
     FullStereoRigCalibration,
@@ -43,9 +48,17 @@ def parse_calibration(
         try:
             data = json.loads(raw_content)
         except json.JSONDecodeError as e:
-            raise CalibrationValidationError(
-                f"Invalid calibration JSON: File '{file_name}' cannot be parsed as valid JSON. Details: {e.msg}"
-            )
+            # Middlebury datasets ship a plain-text calib.txt; accept it directly.
+            text = raw_content.decode("utf-8", "replace") if isinstance(raw_content, bytes) else raw_content
+            if "cam0=" in text.replace(" ", ""):
+                try:
+                    data = parse_middlebury_text(text)
+                except CalibrationFormatError as fmt_err:
+                    raise CalibrationValidationError(str(fmt_err))
+            else:
+                raise CalibrationValidationError(
+                    f"Invalid calibration JSON: File '{file_name}' cannot be parsed as valid JSON. Details: {e.msg}"
+                )
     elif isinstance(raw_content, dict):
         data = raw_content
     else:
@@ -57,6 +70,13 @@ def parse_calibration(
         raise CalibrationValidationError(
             f"Calibration JSON root must be an object/dictionary, got {type(data).__name__}."
         )
+
+    # Convert K-matrix / Middlebury / unit-bearing files into the native millimetre contract
+    try:
+        data, source_format, format_notes = normalize_calibration_dict(data)
+    except CalibrationFormatError as fmt_err:
+        raise CalibrationValidationError(str(fmt_err))
+    extra_notes = (" " + " ".join(format_notes)) if format_notes else ""
 
     # Detect whether input matches Case B (Raw Stereo Rig) or Case A (Rectified Stereo)
     has_rig_keys = any(
@@ -86,8 +106,9 @@ def parse_calibration(
                 ),
                 focal_length_px=float(rig.left_camera_matrix[0][0]),
                 image_resolution=f"{w} × {h} px" if (w and h) else None,
+                source_format=source_format,
                 status="valid",
-                notes="Full stereo rig calibration verified (K1, K2, D1, D2, R, T). Epipolar rectification enabled.",
+                notes="Full stereo rig calibration verified (K1, K2, D1, D2, R, T). Epipolar rectification enabled." + extra_notes,
             )
             return rig, summary
         except ValidationError as e:
@@ -127,8 +148,10 @@ def parse_calibration(
                 baseline_distance_mm=rect.baseline_distance_mm,
                 focal_length_px=rect.focal_length_px,
                 image_resolution=f"{w} × {h} px" if (w and h) else None,
+                doffs_px=rect.doffs_px or None,
+                source_format=source_format,
                 status="valid",
-                notes="Rectified stereo calibration parameters verified (baseline distance and focal length).",
+                notes="Rectified stereo calibration parameters verified (baseline distance and focal length)." + extra_notes,
             )
             return rect, summary
         except ValidationError as e:

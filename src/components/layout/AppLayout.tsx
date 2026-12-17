@@ -1,24 +1,24 @@
 import React from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useMatch } from 'react-router-dom';
 import { Navbar } from './Navbar';
 
 export const AppLayout: React.FC = () => {
+  // The 3D workspace needs the full width; every other page reads better in a column.
+  const isWorkspace = Boolean(useMatch('/inspections/:id'));
   return (
-    <div className="min-h-screen bg-[#F8F7F2] text-[#343832] flex flex-col font-sans">
+    <div className="min-h-screen flex flex-col">
       <Navbar />
-
-      <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-8 md:py-10">
+      <main className={`flex-1 w-full mx-auto ${isWorkspace ? 'px-3 sm:px-5 py-4' : 'max-w-6xl px-5 sm:px-6 py-8 md:py-10'}`}>
         <Outlet />
       </main>
-
-      <footer className="border-t border-[#E8E5DC] py-6 text-center text-xs text-[#777D73]">
-        <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>Surface — 3D Structural Surface Inspection Tool</span>
-          <span className="text-[#9BA297]">
-            Reconstructs surfaces from stereo pairs and measures geometric deviations.
-          </span>
-        </div>
-      </footer>
+      {!isWorkspace && (
+        <footer className="border-t border-line py-5 text-xs text-muted">
+          <div className="max-w-6xl mx-auto px-5 sm:px-6 flex flex-col sm:flex-row justify-between gap-1">
+            <span>Surface — calibrated stereo to metric 3D, on a distributed worker cluster.</span>
+            <span>Geometry is measured; findings are indicators, not certification.</span>
+          </div>
+        </footer>
+      )}
     </div>
   );
 };

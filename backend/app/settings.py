@@ -184,3 +184,17 @@ def __getattr__(name: str):
     if name == "SURFACE_OFFLINE_GRACE_PERIOD":
         return get_offline_grace_period()
     raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
+
+def get_max_upload_mb() -> int:
+    """Largest accepted single upload in MB (free hosts have little RAM; default 60)."""
+    try:
+        return max(1, int(os.getenv("SURFACE_MAX_UPLOAD_MB", "60")))
+    except (ValueError, TypeError):
+        return 60
+
+
+def get_static_dir() -> Optional[str]:
+    """Folder holding the built web UI (``npm run build`` output). When it exists the API serves it."""
+    val = os.getenv("SURFACE_STATIC_DIR", "").strip()
+    return val or None

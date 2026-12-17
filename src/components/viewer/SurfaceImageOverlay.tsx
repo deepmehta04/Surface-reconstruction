@@ -67,10 +67,10 @@ export const SurfaceImageOverlay: React.FC<SurfaceImageOverlayProps> = ({
   return (
     <div className="space-y-4">
       {/* Control bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white border border-[#E8E5DC] text-xs shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white border border-[#D8DFE4] text-xs shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-[#343832] uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-            <Layers className="w-3.5 h-3.5 text-[#777D73]" />
+          <span className="font-semibold text-[#0F1B24] uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+            <Layers className="w-3.5 h-3.5 text-[#5B6B76]" />
             <span>Surface Layers:</span>
           </span>
 
@@ -80,32 +80,32 @@ export const SurfaceImageOverlay: React.FC<SurfaceImageOverlayProps> = ({
               onClick={() => setShowHeatmap(!showHeatmap)}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors border ${
                 showHeatmap
-                  ? 'bg-[#E7EDE4] text-[#3F513D] border-[#D5E0D1]'
-                  : 'bg-[#F0EFE8] text-[#777D73] border-[#E8E5DC] hover:text-[#343832]'
+                  ? 'bg-[#E0F4F7] text-[#0C6E7B] border-[#BFE3E8]'
+                  : 'bg-[#E8EDF0] text-[#5B6B76] border-[#D8DFE4] hover:text-[#0F1B24]'
               }`}
             >
               {showHeatmap ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
               <span>{showHeatmap ? 'Heatmap active' : 'Overlay heatmap'}</span>
             </button>
           ) : (
-            <span className="text-[11px] text-[#9BA297]">No heatmap artifact</span>
+            <span className="text-[11px] text-[#8797A2]">No heatmap artifact</span>
           )}
         </div>
 
         {/* Heatmap opacity slider */}
         {showHeatmap && heatmapUrl && (
-          <div className="flex items-center gap-2.5 bg-[#F8F7F2] px-3 py-1 rounded-lg border border-[#E8E5DC]">
-            <Sliders className="w-3 h-3 text-[#777D73]" />
-            <span className="text-[11px] text-[#777D73]">Opacity:</span>
+          <div className="flex items-center gap-2.5 bg-[#F2F5F7] px-3 py-1 rounded-lg border border-[#D8DFE4]">
+            <Sliders className="w-3 h-3 text-[#5B6B76]" />
+            <span className="text-[11px] text-[#5B6B76]">Opacity:</span>
             <input
               type="range"
               min="10"
               max="100"
               value={heatmapOpacity}
               onChange={(e) => setHeatmapOpacity(Number(e.target.value))}
-              className="w-24 h-1.5 bg-[#E8E5DC] rounded-lg appearance-none cursor-pointer accent-[#5B7358]"
+              className="w-24 h-1.5 bg-[#D8DFE4] rounded-lg appearance-none cursor-pointer accent-[#0C6E7B]"
             />
-            <span className="font-mono text-[11px] text-[#343832] w-7 text-right">{heatmapOpacity}%</span>
+            <span className="font-mono text-[11px] text-[#0F1B24] w-7 text-right">{heatmapOpacity}%</span>
           </div>
         )}
       </div>
@@ -113,13 +113,13 @@ export const SurfaceImageOverlay: React.FC<SurfaceImageOverlayProps> = ({
       {/* Interactive image viewport */}
       <div
         ref={containerRef}
-        className="relative w-full rounded-xl overflow-hidden border border-[#E8E5DC] bg-[#1E201D] flex items-center justify-center select-none shadow-[0_1px_3px_rgba(0,0,0,0.02)] min-h-[440px] max-h-[640px]"
+        className="relative w-full rounded-xl overflow-hidden border border-[#D8DFE4] bg-[#1E201D] flex items-center justify-center select-none shadow-[0_1px_3px_rgba(0,0,0,0.02)] min-h-[440px] max-h-[640px]"
       >
         {imageError ? (
-          <div className="p-8 text-center text-xs text-[#9BA297] space-y-2">
-            <ImageIcon className="w-8 h-8 mx-auto text-[#777D73]" />
+          <div className="p-8 text-center text-xs text-[#8797A2] space-y-2">
+            <ImageIcon className="w-8 h-8 mx-auto text-[#5B6B76]" />
             <p className="text-white font-medium">Rectified image artifact unavailable</p>
-            <p className="text-[11px] text-[#9BA297]">
+            <p className="text-[11px] text-[#8797A2]">
               The rectified left perspective could not be retrieved from the server.
             </p>
           </div>
@@ -197,36 +197,36 @@ export const SurfaceImageOverlay: React.FC<SurfaceImageOverlayProps> = ({
 
       {/* Heatmap color key legend */}
       {showHeatmap && (
-        <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[#F8F7F2] border border-[#E8E5DC] text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[#F2F5F7] border border-[#D8DFE4] text-[11px]">
           <div className="flex items-center gap-3">
-            <span className="font-semibold text-[#343832]">Heatmap convention:</span>
+            <span className="font-semibold text-[#0F1B24]">Heatmap convention:</span>
             <span className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-[#3B82F6]" />
-              <span className="text-[#777D73]">Bulge (protrusion toward camera)</span>
+              <span className="text-[#5B6B76]">Bulge (protrusion toward camera)</span>
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-[#EF4444]" />
-              <span className="text-[#777D73]">Depression (indentation away from camera)</span>
+              <span className="text-[#5B6B76]">Depression (indentation away from camera)</span>
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-black/60" />
-              <span className="text-[#777D73]">Invalid / plane inliers</span>
+              <span className="text-[#5B6B76]">Invalid / plane inliers</span>
             </span>
           </div>
-          <span className="text-[#9BA297] font-mono">Calibrated reference plane</span>
+          <span className="text-[#8797A2] font-mono">Calibrated reference plane</span>
         </div>
       )}
 
       {/* Compact Deviation Summary Table */}
       {deviationSummary && (
-        <div className="bg-white p-4 rounded-xl border border-[#E8E5DC] shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3">
+        <div className="bg-white p-4 rounded-xl border border-[#D8DFE4] shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold text-[#343832] uppercase tracking-wider flex items-center gap-1.5">
-              <Info className="w-3.5 h-3.5 text-[#5B7358]" />
+            <h3 className="text-xs font-semibold text-[#0F1B24] uppercase tracking-wider flex items-center gap-1.5">
+              <Info className="w-3.5 h-3.5 text-[#0C6E7B]" />
               <span>Surface Deviation Summary (Stage 3)</span>
             </h3>
             {typeof deviationSummary.regionCount === 'number' && (
-              <span className="text-[11px] font-mono text-[#777D73] bg-[#F8F7F2] px-2 py-0.5 rounded border border-[#E8E5DC]">
+              <span className="text-[11px] font-mono text-[#5B6B76] bg-[#F2F5F7] px-2 py-0.5 rounded border border-[#D8DFE4]">
                 {deviationSummary.regionCount} {deviationSummary.regionCount === 1 ? 'region' : 'regions'} detected
               </span>
             )}
@@ -234,29 +234,29 @@ export const SurfaceImageOverlay: React.FC<SurfaceImageOverlayProps> = ({
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             {typeof deviationSummary.rmseMm === 'number' && (
-              <div className="p-2.5 rounded-lg bg-[#F8F7F2] border border-[#E8E5DC]/80 space-y-0.5">
-                <span className="text-[10px] text-[#777D73] block uppercase tracking-wider">Surface RMSE</span>
-                <span className="font-mono font-medium text-[#343832] text-sm">{deviationSummary.rmseMm} mm</span>
+              <div className="p-2.5 rounded-lg bg-[#F2F5F7] border border-[#D8DFE4]/80 space-y-0.5">
+                <span className="text-[10px] text-[#5B6B76] block uppercase tracking-wider">Surface RMSE</span>
+                <span className="font-mono font-medium text-[#0F1B24] text-sm">{deviationSummary.rmseMm} mm</span>
               </div>
             )}
 
             {typeof deviationSummary.sigmaMm === 'number' && (
-              <div className="p-2.5 rounded-lg bg-[#F8F7F2] border border-[#E8E5DC]/80 space-y-0.5">
-                <span className="text-[10px] text-[#777D73] block uppercase tracking-wider">Noise Sigma (MAD)</span>
-                <span className="font-mono font-medium text-[#343832] text-sm">{deviationSummary.sigmaMm} mm</span>
+              <div className="p-2.5 rounded-lg bg-[#F2F5F7] border border-[#D8DFE4]/80 space-y-0.5">
+                <span className="text-[10px] text-[#5B6B76] block uppercase tracking-wider">Noise Sigma (MAD)</span>
+                <span className="font-mono font-medium text-[#0F1B24] text-sm">{deviationSummary.sigmaMm} mm</span>
               </div>
             )}
 
             {typeof deviationSummary.thresholdMm === 'number' && (
-              <div className="p-2.5 rounded-lg bg-[#F8F7F2] border border-[#E8E5DC]/80 space-y-0.5">
-                <span className="text-[10px] text-[#777D73] block uppercase tracking-wider">Cutoff Threshold</span>
-                <span className="font-mono font-medium text-[#343832] text-sm">{deviationSummary.thresholdMm} mm</span>
+              <div className="p-2.5 rounded-lg bg-[#F2F5F7] border border-[#D8DFE4]/80 space-y-0.5">
+                <span className="text-[10px] text-[#5B6B76] block uppercase tracking-wider">Cutoff Threshold</span>
+                <span className="font-mono font-medium text-[#0F1B24] text-sm">{deviationSummary.thresholdMm} mm</span>
               </div>
             )}
 
             {typeof deviationSummary.maxDepressionMm === 'number' && (
-              <div className="p-2.5 rounded-lg bg-[#F8F7F2] border border-[#E8E5DC]/80 space-y-0.5">
-                <span className="text-[10px] text-[#777D73] block uppercase tracking-wider">Max Depression</span>
+              <div className="p-2.5 rounded-lg bg-[#F2F5F7] border border-[#D8DFE4]/80 space-y-0.5">
+                <span className="text-[10px] text-[#5B6B76] block uppercase tracking-wider">Max Depression</span>
                 <span className="font-mono font-medium text-[#C94A29] text-sm">
                   {deviationSummary.maxDepressionMm} mm
                 </span>
@@ -264,34 +264,34 @@ export const SurfaceImageOverlay: React.FC<SurfaceImageOverlayProps> = ({
             )}
 
             {typeof deviationSummary.maxBulgeMm === 'number' && (
-              <div className="p-2.5 rounded-lg bg-[#F8F7F2] border border-[#E8E5DC]/80 space-y-0.5">
-                <span className="text-[10px] text-[#777D73] block uppercase tracking-wider">Max Bulge</span>
+              <div className="p-2.5 rounded-lg bg-[#F2F5F7] border border-[#D8DFE4]/80 space-y-0.5">
+                <span className="text-[10px] text-[#5B6B76] block uppercase tracking-wider">Max Bulge</span>
                 <span className="font-mono font-medium text-[#2B6CB0] text-sm">{deviationSummary.maxBulgeMm} mm</span>
               </div>
             )}
 
             {typeof deviationSummary.inlierFraction === 'number' && (
-              <div className="p-2.5 rounded-lg bg-[#F8F7F2] border border-[#E8E5DC]/80 space-y-0.5">
-                <span className="text-[10px] text-[#777D73] block uppercase tracking-wider">Plane Inlier Ratio</span>
-                <span className="font-mono font-medium text-[#343832] text-sm">
+              <div className="p-2.5 rounded-lg bg-[#F2F5F7] border border-[#D8DFE4]/80 space-y-0.5">
+                <span className="text-[10px] text-[#5B6B76] block uppercase tracking-wider">Plane Inlier Ratio</span>
+                <span className="font-mono font-medium text-[#0F1B24] text-sm">
                   {(deviationSummary.inlierFraction * 100).toFixed(1)}%
                 </span>
               </div>
             )}
 
             {typeof deviationSummary.validPixelFraction === 'number' && (
-              <div className="p-2.5 rounded-lg bg-[#F8F7F2] border border-[#E8E5DC]/80 space-y-0.5">
-                <span className="text-[10px] text-[#777D73] block uppercase tracking-wider">Valid Depth Area</span>
-                <span className="font-mono font-medium text-[#343832] text-sm">
+              <div className="p-2.5 rounded-lg bg-[#F2F5F7] border border-[#D8DFE4]/80 space-y-0.5">
+                <span className="text-[10px] text-[#5B6B76] block uppercase tracking-wider">Valid Depth Area</span>
+                <span className="font-mono font-medium text-[#0F1B24] text-sm">
                   {(deviationSummary.validPixelFraction * 100).toFixed(1)}%
                 </span>
               </div>
             )}
 
             {deviationSummary.planeNormal && (
-              <div className="p-2.5 rounded-lg bg-[#F8F7F2] border border-[#E8E5DC]/80 space-y-0.5">
-                <span className="text-[10px] text-[#777D73] block uppercase tracking-wider">Fitted Plane Normal</span>
-                <span className="font-mono text-[#343832] text-[11px] block truncate">
+              <div className="p-2.5 rounded-lg bg-[#F2F5F7] border border-[#D8DFE4]/80 space-y-0.5">
+                <span className="text-[10px] text-[#5B6B76] block uppercase tracking-wider">Fitted Plane Normal</span>
+                <span className="font-mono text-[#0F1B24] text-[11px] block truncate">
                   [{deviationSummary.planeNormal.map((n) => n.toFixed(2)).join(', ')}]
                 </span>
               </div>

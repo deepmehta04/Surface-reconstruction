@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from .calibration import CalibrationSummary
 
 
-PipelineStatus = Literal["waiting", "active", "completed", "failed"]
+PipelineStatus = Literal["waiting", "active", "completed", "failed", "skipped"]
 InspectionStatus = Literal["queued", "processing", "completed", "failed"]
 FindingType = Literal["potential_crack", "surface_irregularity", "minor_anomaly"]
 FanoutStatus = Literal[
@@ -156,6 +156,17 @@ class InspectionResponse(BaseModel):
     classifier_status: Optional[str] = None
     classifier_error: Optional[str] = None
     findings: List[Finding] = Field(default_factory=list)
+    # --- General reconstruction fields (all optional; older clients ignore them) ---
+    analysis_profile: Optional[str] = None      # reconstruction | surface | crack
+    matcher: Optional[str] = None               # sgbm | raft
+    mesh_method: Optional[str] = None           # poisson | grid
+    mesh_params: Optional[Dict[str, Any]] = None
+    options: Optional[Dict[str, Any]] = None    # the validated PipelineOptions used for this job
+    run_meta: Optional[Dict[str, Any]] = None   # measured facts: bounds_mm, depth_mm, sizes, timings...
+    rectified_left_url: Optional[str] = None
+    rectified_right_url: Optional[str] = None
+    disparity_url: Optional[str] = None
+    mesh_revision: int = 0                      # increments on every re-mesh; used to bust browser caches
     failure_message: Optional[str] = None
     is_demo_mode: bool = False
     lease_token: int = 1
@@ -178,6 +189,7 @@ class InspectionResponse(BaseModel):
         left_meta: ImageFileMeta,
         right_meta: ImageFileMeta,
         calib_summary: Optional[CalibrationSummary],
+        options: Optional[Dict[str, Any]] = None,
     ) -> "InspectionResponse":
         steps = [
             PipelineStep(
@@ -200,6 +212,9 @@ class InspectionResponse(BaseModel):
             left_image=left_meta,
             right_image=right_meta,
             calibration=calib_summary,
+            options=options,
+            analysis_profile=(options or {}).get("profile", "crack"),
+            matcher=(options or {}).get("matcher", "sgbm"),
             is_demo_mode=False,
             lease_token=1,
             assigned_worker=None,
