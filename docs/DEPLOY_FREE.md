@@ -15,6 +15,7 @@ a free VM, a Kaggle GPU notebook.
 
 | Service | Finding | Consequence |
 |---|---|---|
+| **Render free web service** | 512 MB RAM, sleeps after 15 min, wipes its disk on every sleep/restart; free Key Value is in-memory (restarts lose data) | Fine as the API/UI host (Path D). Use an external Redis, export results quickly. |
 | **Hugging Face Spaces** | Docker/Gradio Spaces now need a **paid plan to create**; only *Static* Spaces are free. | Do **not** plan on a free HF Docker Space for the master. (Static Spaces can host the UI.) |
 | **Cloudflare Pages** | Free, unlimited bandwidth, 500 builds/month, **25 MiB max per file**. | Perfect for the UI. Our demo model files are 4–5 MB. |
 | **Cloudflare quick tunnel** (`cloudflared tunnel --url …`) | Free, no account, but **no uptime guarantee** and a **new random hostname every start**. | Great for demos. If the URL changes, paste the new one in the UI's Settings (top-right) and in remote workers' `SURFACE_MASTER_URL`. |
@@ -35,7 +36,7 @@ You need one computer with Docker (the "master machine").
    docker compose up --build --scale worker=3
    ```
    Open <http://localhost:8000>. The **Cluster** tab lists every worker (named `worker@<container>`) as it pulls jobs.
-   (Add `WITH_ML=1` in `.env` to bake the crack classifier into the image.)
+   (Add `WITH_ML=1` in `.env` to bake PyTorch + the crack classifier into the image. RAFT-Stereo additionally needs its trained weights: download them once with `scripts/setup_ml.sh` on any machine, then mount the folder into the worker with `-v $PWD/StereoImage_to_pointCloud/RAFT-Stereo/models:/srv/StereoImage_to_pointCloud/RAFT-Stereo/models`.)
 
 2. **Make it reachable** (only if others must use it)
    ```bash
@@ -77,9 +78,17 @@ git clone <your repo> && cd <repo>
 export REDIS_URL=… SURFACE_MASTER_URL=… SURFACE_WORKER_TOKEN=… SURFACE_WORKER_NAME=kaggle-t4
 bash scripts/setup_gpu_worker.sh
 ```
-You must place the RAFT-Stereo weights yourself (the script tells you where). Jobs that request
+The script clones the RAFT-Stereo source (git-ignored in this repo by design) and tries to download the weights; if the download fails it tells you where to put `raftstereo-middlebury.pth` by hand. Jobs that request
 RAFT only succeed on a node that has PyTorch + weights, so keep such nodes few and know which they are.
-*Not implemented:* routing RAFT jobs only to GPU workers (a Celery queue per capability would add this).
+RAFT jobs are routed to a dedicated **`gpu` queue**, so a CPU worker can never pick one up by mistake. The full step-by-step is in
+[`KAGGLE_GPU.md`](KAGGLE_GPU.md) (ready-made notebook: `notebooks/kaggle_gpu_worker.ipynb`).
+
+## Path D — master on Render (free) + external Redis + Kaggle GPU worker
+Verified Render free-tier facts (Dec 2026): **512 MB RAM / 0.1 CPU**, sleeps after **15 idle minutes** (about a minute to wake),
+**ephemeral filesystem wiped on every spin-down/restart/redeploy**, 750 free instance hours per month. Measured memory of the master:
+~75 MB for the API, +150 MB the first time Open3D is used for an export, ~300 MB peak for a re-mesh with the `SURFACE_LOW_MEMORY=1`
+clamp (depth ≤ 7, ≤ 100 k points). It fits, with little headroom; the master runs **no** stereo pipeline in Celery mode.
+Set `SURFACE_EXECUTION=celery`, `SURFACE_LOW_MEMORY=1`, `SURFACE_MAX_UPLOAD_MB=15`, `REDIS_URL`, `SURFACE_WORKER_TOKEN`. Details: [`KAGGLE_GPU.md`](KAGGLE_GPU.md).
 
 ## Operating notes
 - **Disk is ephemeral** on most free hosts. Export what you need (GLB/PLY); use the Projects page to delete old jobs.

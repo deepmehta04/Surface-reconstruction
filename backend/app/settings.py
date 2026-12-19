@@ -198,3 +198,8 @@ def get_static_dir() -> Optional[str]:
     """Folder holding the built web UI (``npm run build`` output). When it exists the API serves it."""
     val = os.getenv("SURFACE_STATIC_DIR", "").strip()
     return val or None
+
+
+def get_low_memory() -> bool:
+    """SURFACE_LOW_MEMORY=1 on small hosts (e.g. 512 MB): the master clamps heavy re-mesh settings."""
+    return os.getenv("SURFACE_LOW_MEMORY", "").strip().lower() in ("1", "true", "yes")

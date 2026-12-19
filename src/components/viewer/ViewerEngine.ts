@@ -615,12 +615,16 @@ export class ViewerEngine {
   }
 
   private renderFrame() {
+    // three.js setViewport/setScissor take CSS pixels and multiply by the renderer's pixel ratio
+    // themselves. Passing device pixels here doubled the image on Retina (ratio 2) screens and
+    // pushed part of the model outside the canvas.
     const size = this.renderer.getSize(new THREE.Vector2());
-    const pr = this.renderer.getPixelRatio();
-    const W = size.x * pr;
-    const H = size.y * pr;
+    const W = size.x;
+    const H = size.y;
     const bg = this.scene.background as THREE.Color;
     this.renderer.setScissorTest(true);
+    this.renderer.setViewport(0, 0, W, H);
+    this.renderer.setScissor(0, 0, W, H);
     this.renderer.setClearColor(bg, 1);
     this.renderer.clear();
 

@@ -36,7 +36,7 @@ except ImportError:  # pragma: no cover
 def classifier_availability(model_path=None):
     """(available, reason) - cheap check that does NOT load the model."""
     if torch is None:
-        return False, "PyTorch is not installed on this node."
+        return False, "PyTorch is not installed on this node. Fix: run `bash scripts/setup_ml.sh` (in the backend's virtual environment) and restart."
     path = resolve_model_path(model_path)
     if not path or not Path(path).exists():
         return False, f"Crack model checkpoint not found at {path}."

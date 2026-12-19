@@ -260,8 +260,8 @@ class RecoverySupervisor:
                     f"{expected_lease} to {new_lease}. Enqueuing recovery task..."
                 )
                 try:
-                    from ..tasks import run_inspection_task
-                    run_inspection_task.delay(job.id, new_lease)
+                    from ..dispatch import publish_inspection
+                    publish_inspection(job.id, new_lease, job.options)
                     self.job_manager.mark_outbox_published(job.id, new_lease)
                     self.job_manager.cleanup_outbox(job.id, new_lease)
                     logger.info(f"Successfully enqueued recovery task for job {job.id} with lease {new_lease}.")

@@ -340,12 +340,13 @@ export async function fetchCapabilities(): Promise<Capabilities> {
   const d = await res.json();
   const matchers: Capabilities['matchers'] = {};
   for (const [k, v] of Object.entries<any>(d.matchers || {})) {
-    matchers[k] = { available: !!v.available, label: v.label, description: v.description, unavailableReason: v.unavailable_reason };
+    matchers[k] = { available: !!v.available, remote: !!v.remote, label: v.label, description: v.description, unavailableReason: v.unavailable_reason };
   }
   return {
     version: d.version,
     executionMode: d.execution_mode,
     matchers,
+    queues: d.queues ?? null,
     classifier: d.classifier,
     analysisProfiles: d.analysis_profiles as { id: AnalysisProfile; label: string; description: string; available: boolean; note?: string | null }[],
     meshMethods: d.mesh_methods,

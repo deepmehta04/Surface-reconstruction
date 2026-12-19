@@ -56,11 +56,11 @@ def matcher_status() -> Dict[str, Dict[str, Any]]:
     }
     reason: Optional[str] = None
     if not _torch_importable():
-        reason = "PyTorch is not installed on this node."
+        reason = "PyTorch is not installed on this node. Fix: run `bash scripts/setup_ml.sh` (in the backend's virtual environment) and restart."
     elif not (raft_root() / "core" / "raft_stereo.py").is_file():
-        reason = f"RAFT-Stereo source not found at {raft_root()} (git clone princeton-vl/RAFT-Stereo)."
+        reason = f"RAFT-Stereo source not found at {raft_root()}. Fix: run `bash scripts/setup_ml.sh`."
     elif not raft_checkpoint().is_file():
-        reason = f"RAFT-Stereo checkpoint not found at {raft_checkpoint()}."
+        reason = f"RAFT-Stereo weights not found at {raft_checkpoint()}. Fix: run `bash scripts/setup_ml.sh` (downloads them), then restart."
     status["raft"] = {
         "available": reason is None,
         "label": "RAFT-Stereo (deep learning)",

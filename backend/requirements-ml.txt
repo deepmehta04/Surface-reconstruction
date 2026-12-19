@@ -1,4 +1,7 @@
-# OPTIONAL: crack classifier (SDNET2018 model) and RAFT-Stereo matcher. Install on workers that should offer them.
-# CPU-only wheels are much smaller:  pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+# OPTIONAL: crack classifier (SDNET2018 model) and RAFT-Stereo matcher.
+# Easiest: run  bash scripts/setup_ml.sh   (installs these + downloads the RAFT weights).
 torch>=2.2.0
 torchvision>=0.17.0
+opt_einsum>=3.3.0   # required by RAFT-Stereo (core/update.py)
+tqdm>=4.66.0        # RAFT progress bar (StereoImage_to_pointCloud/reconstruct.py)
+pillow>=10.0.0

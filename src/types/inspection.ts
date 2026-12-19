@@ -146,7 +146,9 @@ export interface NewInspectionInput {
 export interface Capabilities {
   version: string;
   executionMode: 'local' | 'celery';
-  matchers: Record<string, { available: boolean; label: string; description: string; unavailableReason?: string | null }>;
+  matchers: Record<string, { available: boolean; remote?: boolean; label: string; description: string; unavailableReason?: string | null }>;
+  /** Workers that answered per queue (celery mode only; 0 may just mean busy). */
+  queues?: { celery: number; gpu: number } | null;
   classifier: { available: boolean; reason?: string | null };
   analysisProfiles: { id: AnalysisProfile; label: string; description: string; available: boolean; note?: string | null }[];
   meshMethods: { id: MeshMethod; label: string }[];

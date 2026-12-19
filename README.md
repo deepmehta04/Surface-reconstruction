@@ -21,6 +21,15 @@ SURFACE_STATIC_DIR=$PWD/dist PYTHONPATH=backend:. python -m uvicorn app.main:app
 ```
 (For UI development instead: `npm run dev` with `VITE_API_BASE_URL=http://localhost:8000` in `.env.local`.)
 
+### Turn on RAFT-Stereo and the crack classifier (optional, one command)
+```bash
+source backend/venv/bin/activate        # the environment you run the backend in
+bash scripts/setup_ml.sh                # installs PyTorch, downloads the RAFT-Stereo weights, verifies both
+```
+The crack model (`backend/model_store/best_model_sdnet2018.pth`) is already in the repo. The script installs PyTorch, clones the RAFT-Stereo source into
+`StereoImage_to_pointCloud/RAFT-Stereo/` (that folder's own `.gitignore` keeps it out of Git, by design) and downloads the trained weights (large, also not committed). Restart the backend afterwards; the **Reconstruct** page
+then enables both options. On a Mac, RAFT-Stereo runs on the CPU (slow but works; it is limited to 800 px internally).
+
 Cluster on one machine: `cp .env.deploy.example .env && docker compose up --build --scale worker=3`.
 
 ## Docs

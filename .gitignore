@@ -47,3 +47,6 @@ backend/storage/jobs/*
 backend/storage/*.lock
 backend/storage/.*.lock
 backend/storage/e2e_*
+
+# RAFT-Stereo trained weights (downloaded by scripts/setup_ml.sh; several hundred MB)
+StereoImage_to_pointCloud/RAFT-Stereo/models/

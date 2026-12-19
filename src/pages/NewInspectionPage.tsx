@@ -75,14 +75,14 @@ const Drop: React.FC<{
   );
 };
 
-const Choice: React.FC<{ selected: boolean; disabled?: boolean; onClick: () => void; title: string; text: string; note?: string | null }> = ({ selected, disabled, onClick, title, text, note }) => (
+const Choice: React.FC<{ selected: boolean; disabled?: boolean; onClick: () => void; title: string; text: string; note?: string | null; info?: boolean }> = ({ selected, disabled, onClick, title, text, note, info }) => (
   <button
     type="button" disabled={disabled} onClick={onClick} aria-pressed={selected}
     className={`text-left rounded-xl border p-3.5 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-55 ${selected ? 'border-cyan bg-cyan-soft ring-1 ring-cyan' : 'border-line bg-panel hover:border-ink/40'}`}
   >
     <span className="block text-sm font-semibold">{title}</span>
     <span className="block text-xs text-muted mt-0.5">{text}</span>
-    {note && <span className="block text-[11px] text-red-strong mt-1.5">{note}</span>}
+    {note && <span className={`block text-[11px] mt-1.5 ${info ? 'text-muted' : 'text-red-strong'}`}>{note}</span>}
   </button>
 );
 
@@ -248,7 +248,13 @@ export const NewInspectionPage: React.FC = () => {
             <h3 className="text-sm font-semibold mb-2">Stereo matcher</h3>
             <div className="grid sm:grid-cols-2 gap-3">
               <Choice selected={matcher === 'sgbm'} onClick={() => setMatcher('sgbm')} title="OpenCV SGBM" text="Fast, CPU, works everywhere." />
-              <Choice selected={matcher === 'raft'} disabled={Boolean(caps) && !raftOk} onClick={() => setMatcher('raft')} title="RAFT-Stereo" text="Deep learning; better on fine detail." note={caps && !raftOk ? caps.matchers.raft?.unavailableReason : null} />
+              <Choice selected={matcher === 'raft'} disabled={Boolean(caps) && !raftOk} onClick={() => setMatcher('raft')} title="RAFT-Stereo" text="Deep learning; better on fine detail." info={Boolean(caps?.matchers.raft?.remote)} note={
+                  caps && !raftOk
+                    ? caps.matchers.raft?.unavailableReason
+                    : caps?.matchers.raft?.remote
+                      ? `Runs on a GPU worker.${caps.queues && caps.queues.gpu === 0 ? ' None answered just now: the job waits until one is online and free.' : ''}`
+                      : null
+                } />
             </div>
           </div>
 

@@ -1078,8 +1078,8 @@ class JobManager:
 
                         if should_publish and settings.get_execution_mode() == "celery":
                             try:
-                                from ..tasks import run_inspection_task
-                                run_inspection_task.delay(insp_id, intended_lease)
+                                from ..dispatch import publish_inspection
+                                publish_inspection(insp_id, intended_lease, job.options)
                                 republished += 1
                                 self.mark_outbox_published(insp_id, intended_lease)
                                 self.cleanup_outbox(insp_id, intended_lease)
@@ -1830,6 +1830,10 @@ class JobManager:
         Heavy work runs outside the manager lock; only the state swap is locked.
         """
         mesh_options.validate()
+        if settings.get_low_memory():
+            # Small hosts (e.g. a 512 MB free instance): bound the solver's footprint.
+            mesh_options.depth = min(mesh_options.depth, 7)
+            mesh_options.max_points = min(mesh_options.max_points, 100_000)
         with self._lock:
             job = self._jobs.get(inspection_id)
             if job is None:
