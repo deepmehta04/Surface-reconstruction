@@ -283,7 +283,7 @@ def test_finalizer_heartbeat_http_failure_handled_correctly():
         inspection_id="INSP-NET-ERR",
         lease_token=1,
         worker_name="worker-mac-2",
-        master_url="http://invalid-nonexistent-domain-xyz.local",
+        master_url="http://127.0.0.1:1",
         worker_token="mock-token",
         delegation_token="del-mock",
         finalizer_generation=0,

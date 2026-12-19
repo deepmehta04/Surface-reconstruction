@@ -285,7 +285,7 @@ def test_heartbeat_http_failure_does_not_kill_worker_task():
         inspection_id="INSP-NET-ERR",
         lease_token=1,
         worker_name="worker-mac-1",
-        master_url="http://invalid-nonexistent-domain-xyz.local",
+        master_url="http://127.0.0.1:1",
         worker_token="mock-token",
         interval=100.0,
         abort_event=abort_evt,
